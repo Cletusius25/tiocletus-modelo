@@ -1,8 +1,8 @@
 import os
 import requests
 
-TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "9108575096:AAFE1-mtJM_qPm6x1SwiHvtvL65GCuyky1c")
-CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "AUTO")  # Déjalo en "-5171647136" primero para detectarlo
+TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "") # Déjalo en "-5171647136" primero para detectarlo
 ARCHIVO_TXT = "ultimo_top10.txt"
 ARCHIVO_XLSX = "Top_10_Picks.xlsx"
 ENVIAR_EXCEL = True  # Cambia a False si solo quieres el mensaje de texto
