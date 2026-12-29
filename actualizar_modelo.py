@@ -16,7 +16,7 @@ from openpyxl.formatting.rule import FormulaRule, ColorScaleRule
 # CONFIGURACIÓN GENERAL
 # ==========================================
 ARCHIVO_EXCEL = "Modelo_Dixon_Coles_12_Ligas.xlsx"
-PITCHAPI_KEY = os.getenv("PITCHAPI_API_KEY", "pk_live_Eg5ruZ2YIKF1Nt9jRkh5rln6CuZTf_6DIjpXGf0uCYM")
+PITCHAPI_KEY = os.getenv("PITCHAPI_API_KEY", "")
 
 TEMPORADAS_FD = ["2526", "2627"]
 XI_DECAIMIENTO = 0.0038  # Vida media ~180 días
