@@ -780,8 +780,3 @@ if __name__ == "__main__":
             print(f"Error conectando con PitchAPI: {e}")
 
     construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fixtures_pitchapi)
-            print(f"Error conectando con PitchAPI: {e}")
-    else:
-        print("Aviso: falta configurar PITCHAPI_KEY para cargar Chile y Holanda 2.")
-
-    construir_excel(modelos, datos_ligas, fixtures_fd, fixtures_pitchapi)

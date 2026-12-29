@@ -233,8 +233,3 @@ if __name__ == "__main__":
         guardar_excel_top10(top_sol, top_val, top_cy, nota)
         resumen = generar_texto_resumen(top_sol, top_val, top_cy, nota)
         print("\n" + resumen.replace("*", ""))
-        resumen = generar_texto_resumen(top_sol, top_val, nota)
-
-        print("\n" + resumen.replace("*", ""))
-        print(f"\nExcel generado: {os.path.abspath(ARCHIVO_SALIDA_XLSX)}")
-        print(f"Texto para Telegram guardado en: {os.path.abspath(ARCHIVO_SALIDA_TXT)}")
