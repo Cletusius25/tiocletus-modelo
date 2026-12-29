@@ -1,5 +1,4 @@
 import os
-import re
 import requests
 import numpy as np
 import pandas as pd
@@ -31,18 +30,11 @@ ALIAS_ESCUDOS = {
     "U. Catolica": "Universidad Catolica",
 }
 
-# CSS Dark Mode estilo Football Manager
 st.markdown("""
 <style>
   .stApp { background-color: #0f172a; color: #f8fafc; }
-  .fm-card {
-    background: #1e293b; border: 1px solid #334155; border-radius: 14px;
-    padding: 16px 20px; margin-bottom: 14px;
-  }
-  .fm-title {
-    color: #38bdf8; font-size: 13px; font-weight: 800; letter-spacing: 1.2px;
-    text-transform: uppercase; margin-bottom: 10px;
-  }
+  .fm-card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 16px 20px; margin-bottom: 14px; }
+  .fm-title { color: #38bdf8; font-size: 13px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; margin-bottom: 10px; }
   .xg-big { font-size: 42px; font-weight: 900; line-height: 1.1; }
   .badge-w { background:#059669; color:#fff; padding:4px 9px; border-radius:6px; font-weight:800; font-size:12px; display:inline-block; margin-right:4px; }
   .badge-d { background:#64748b; color:#fff; padding:4px 9px; border-radius:6px; font-weight:800; font-size:12px; display:inline-block; margin-right:4px; }
@@ -59,8 +51,10 @@ def cargar_datos():
     wb = openpyxl.load_workbook(ARCHIVO_MODELO, data_only=False)
     ws_p, ws_h, ws_f = wb["Parametros_Equipos"], wb["Historico_Resultados"], wb["Proxima_Fecha"]
 
-    parametros = {}
-    actualizado = ""
+    def f_opt(v):
+        return float(v) if v is not None and isinstance(v, (int, float)) else None
+
+    parametros, actualizado = {}, ""
     for r in range(2, ws_p.max_row + 1):
         liga, eq = ws_p.cell(r, 2).value, ws_p.cell(r, 3).value
         if liga and eq:
@@ -70,6 +64,14 @@ def cargar_datos():
                 "base": float(ws_p.cell(r, 6).value),
                 "gamma": float(ws_p.cell(r, 7).value),
                 "rho": float(ws_p.cell(r, 8).value),
+                "c_alpha": f_opt(ws_p.cell(r, 13).value),
+                "c_beta":  f_opt(ws_p.cell(r, 14).value),
+                "c_base":  f_opt(ws_p.cell(r, 15).value),
+                "c_gamma": f_opt(ws_p.cell(r, 16).value),
+                "y_alpha": f_opt(ws_p.cell(r, 17).value),
+                "y_beta":  f_opt(ws_p.cell(r, 18).value),
+                "y_base":  f_opt(ws_p.cell(r, 19).value),
+                "y_gamma": f_opt(ws_p.cell(r, 20).value),
             }
             actualizado = str(ws_p.cell(r, 10).value or "")
 
@@ -90,10 +92,8 @@ def cargar_datos():
         liga, loc, vis = ws_f.cell(r, 1).value, ws_f.cell(r, 4).value, ws_f.cell(r, 5).value
         if liga and loc and vis:
             proximos.append({
-                "Liga": liga,
-                "Fecha": str(ws_f.cell(r, 2).value)[:10],
-                "Hora": str(ws_f.cell(r, 3).value or ""),
-                "Local": loc, "Visita": vis,
+                "Liga": liga, "Fecha": str(ws_f.cell(r, 2).value)[:10],
+                "Hora": str(ws_f.cell(r, 3).value or ""), "Local": loc, "Visita": vis,
                 "xG L": ws_f.cell(r, 6).value, "xG V": ws_f.cell(r, 7).value,
                 "Prob 1": f"{float(ws_f.cell(r, 8).value)*100:.1f}%",
                 "Prob X": f"{float(ws_f.cell(r, 9).value)*100:.1f}%",
@@ -103,12 +103,14 @@ def cargar_datos():
                 "Marcador Top": ws_f.cell(r, 17).value,
             })
 
-    df_sol, df_val = pd.DataFrame(), pd.DataFrame()
+    df_sol, df_val, df_cy = pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
     if os.path.exists(ARCHIVO_TOP10):
-        df_sol = pd.read_excel(ARCHIVO_TOP10, sheet_name="Top_10_Solidos", skiprows=2)
-        df_val = pd.read_excel(ARCHIVO_TOP10, sheet_name="Top_10_Valor_B365", skiprows=2)
+        xl = pd.ExcelFile(ARCHIVO_TOP10)
+        if "Top_10_Solidos" in xl.sheet_names: df_sol = pd.read_excel(xl, "Top_10_Solidos", skiprows=2)
+        if "Top_10_Valor_B365" in xl.sheet_names: df_val = pd.read_excel(xl, "Top_10_Valor_B365", skiprows=2)
+        if "Top_5_Corners_Tarjetas" in xl.sheet_names: df_cy = pd.read_excel(xl, "Top_5_Corners_Tarjetas", skiprows=2)
 
-    return parametros, historico, pd.DataFrame(proximos), df_sol, df_val, actualizado
+    return parametros, historico, pd.DataFrame(proximos), df_sol, df_val, df_cy, actualizado
 
 
 @st.cache_data(ttl=86400)
@@ -119,8 +121,7 @@ def obtener_escudo_url(liga, equipo):
         teams = [t for t in (r.json().get("teams") or []) if t.get("strSport") == "Soccer"]
         if "Chile" in liga:
             ch = [t for t in teams if t.get("strCountry") == "Chile"]
-            if ch:
-                teams = ch
+            if ch: teams = ch
         if teams and teams[0].get("strBadge"):
             return teams[0]["strBadge"]
     except Exception:
@@ -149,17 +150,10 @@ def calcular_matriz(params_liga, local, visita, max_goles=7):
     btts = float(np.sum(m[1:, 1:]))
 
     mercados = [
-        (f"Victoria {local} (1)", p1),
-        ("Empate (X)", px),
-        (f"Victoria {visita} (2)", p2),
-        ("Doble Op. 1X", p1 + px),
-        ("Doble Op. X2", px + p2),
-        ("Doble Op. 12", p1 + p2),
-        ("Over 1.5 Goles", o15),
-        ("Over 2.5 Goles", o25),
-        ("Under 2.5 Goles", 1.0 - o25),
-        ("Over 3.5 Goles", o35),
-        ("Ambos Marcan (BTTS)", btts),
+        (f"Victoria {local} (1)", p1), ("Empate (X)", px), (f"Victoria {visita} (2)", p2),
+        ("Doble Op. 1X", p1 + px), ("Doble Op. X2", px + p2), ("Doble Op. 12", p1 + p2),
+        ("Over 1.5 Goles", o15), ("Over 2.5 Goles", o25), ("Under 2.5 Goles", 1.0 - o25),
+        ("Over 3.5 Goles", o35), ("Ambos Marcan (BTTS)", btts),
     ]
 
     marcs = []
@@ -168,7 +162,22 @@ def calcular_matriz(params_liga, local, visita, max_goles=7):
             desc = "Empate" if i == j else (f"Gana {local}" if i > j else f"Gana {visita}")
             marcs.append((f"{i}-{j}", float(m[i, j]), desc))
     marcs.sort(key=lambda x: x[1], reverse=True)
-    return lam, mu, pl, pv, m, mercados, marcs[:5]
+
+    # Córners y Tarjetas
+    corners, tarjetas = None, None
+    if pl["c_base"] is not None and pv["c_base"] is not None:
+        cl = float(np.exp(pl["c_base"] + pl["c_alpha"] - pv["c_beta"] + pl["c_gamma"]))
+        cv = float(np.exp(pl["c_base"] + pv["c_alpha"] - pl["c_beta"]))
+        ct = cl + cv
+        corners = {"l": cl, "v": cv, "tot": ct, "o85": float(1 - poisson.cdf(8, ct)), "o95": float(1 - poisson.cdf(9, ct)), "o105": float(1 - poisson.cdf(10, ct))}
+
+    if pl["y_base"] is not None and pv["y_base"] is not None:
+        yl = float(np.exp(pl["y_base"] + pl["y_alpha"] - pv["y_beta"] + pl["y_gamma"]))
+        yv = float(np.exp(pl["y_base"] + pv["y_alpha"] - pl["y_beta"]))
+        yt = yl + yv
+        tarjetas = {"l": yl, "v": yv, "tot": yt, "o35": float(1 - poisson.cdf(3, yt)), "o45": float(1 - poisson.cdf(4, yt)), "o55": float(1 - poisson.cdf(5, yt))}
+
+    return lam, mu, pl, pv, m, mercados, marcs[:5], corners, tarjetas
 
 
 def forma_equipo(partidos_liga, equipo):
@@ -179,8 +188,7 @@ def forma_equipo(partidos_liga, equipo):
         gf, ga = (p["gl"], p["gv"]) if es_l else (p["gv"], p["gl"])
         res = "w" if gf > ga else ("d" if gf == ga else "l")
         pts += 3 if res == "w" else (1 if res == "d" else 0)
-        gf_t += gf
-        ga_t += ga
+        gf_t += gf; ga_t += ga
         if gf > 0: marco += 1
         if gf > 0 and ga > 0: btts += 1
         badges.append((res, f"{gf}-{ga}"))
@@ -188,14 +196,11 @@ def forma_equipo(partidos_liga, equipo):
     return badges, pts, len(ult5), gf_t / n, ga_t / n, marco, btts
 
 
-# ==========================================
-# INTERFAZ PRINCIPAL
-# ==========================================
 if not os.path.exists(ARCHIVO_MODELO):
-    st.error(f"No se encontró {ARCHIVO_MODELO} en el repositorio.")
+    st.error(f"No se encontró {ARCHIVO_MODELO}.")
     st.stop()
 
-parametros, historico, df_prox, df_sol, df_val, actualizado = cargar_datos()
+parametros, historico, df_prox, df_sol, df_val, df_cy, actualizado = cargar_datos()
 
 c_logo, c_tit = st.columns([1, 8])
 with c_logo:
@@ -214,19 +219,16 @@ with tab1:
         liga_sel = st.selectbox("Liga", ligas, index=ligas.index("La Liga") if "La Liga" in ligas else 0)
     equipos_liga = sorted(parametros[liga_sel].keys())
     with col_s2:
-        idx_l = equipos_liga.index("Real Madrid") if "Real Madrid" in equipos_liga else 0
-        loc_sel = st.selectbox("Equipo Local", equipos_liga, index=idx_l)
+        loc_sel = st.selectbox("Equipo Local", equipos_liga, index=equipos_liga.index("Real Madrid") if "Real Madrid" in equipos_liga else 0)
     with col_s3:
-        idx_v = equipos_liga.index("Barcelona") if "Barcelona" in equipos_liga else min(1, len(equipos_liga) - 1)
-        vis_sel = st.selectbox("Equipo Visita", equipos_liga, index=idx_v)
+        vis_sel = st.selectbox("Equipo Visita", equipos_liga, index=equipos_liga.index("Barcelona") if "Barcelona" in equipos_liga else min(1, len(equipos_liga)-1))
 
     if loc_sel == vis_sel:
         st.warning("Elige dos equipos distintos.")
     else:
-        lam, mu, pl, pv, m, mercados, top5_marcs = calcular_matriz(parametros[liga_sel], loc_sel, vis_sel)
+        lam, mu, pl, pv, m, mercados, top5_marcs, corners, tarjetas = calcular_matriz(parametros[liga_sel], loc_sel, vis_sel)
         url_l, url_v = obtener_escudo_url(liga_sel, loc_sel), obtener_escudo_url(liga_sel, vis_sel)
 
-        # Cabecera del cruce
         c1, c2, c3 = st.columns([2, 3, 2])
         with c1:
             if url_l: st.image(url_l, width=80)
@@ -246,33 +248,24 @@ with tab1:
             st.caption(f"Ataque: {pv['alpha']:.3f} | Defensa: {pv['beta']:.3f} | Rating: {pv['alpha']+pv['beta']:.3f}")
 
         col_izq, col_der = st.columns([1.05, 1.25])
-
         with col_izq:
             st.markdown("<div class='fm-title'>Mercados y Cuotas Justas</div>", unsafe_allow_html=True)
-            df_m = pd.DataFrame([{
-                "Mercado": nom,
-                "Probabilidad": f"{pr*100:.1f}%",
-                "Cuota Justa": round(1.0 / pr, 2) if pr > 0 else 0
-            } for nom, pr in mercados])
-            st.dataframe(df_m, hide_index=True, use_container_width=True)
+            st.dataframe(pd.DataFrame([{
+                "Mercado": nom, "Probabilidad": f"{pr*100:.1f}%", "Cuota Justa": round(1.0 / pr, 2) if pr > 0 else 0
+            } for nom, pr in mercados]), hide_index=True, use_container_width=True)
 
             st.markdown("<div class='fm-title' style='margin-top:14px;'>Calculadora Rápida de Valor</div>", unsafe_allow_html=True)
             c_m1, c_m2 = st.columns([1.4, 1])
-            with c_m1:
-                m_elegido = st.selectbox("Mercado a evaluar", [x[0] for x in mercados], label_visibility="collapsed")
-            with c_m2:
-                cuota_casa = st.number_input("Tu cuota", min_value=1.01, max_value=30.0, value=2.00, step=0.05, label_visibility="collapsed")
+            with c_m1: m_elegido = st.selectbox("Mercado", [x[0] for x in mercados], label_visibility="collapsed")
+            with c_m2: cuota_casa = st.number_input("Tu cuota", min_value=1.01, max_value=30.0, value=2.00, step=0.05, label_visibility="collapsed")
             prob_sel = dict(mercados)[m_elegido]
             edge = prob_sel * cuota_casa - 1.0
-            if edge > 0.05:
-                st.success(f"VALOR FUERTE: +{edge*100:.1f}% (Cuota justa: {1/prob_sel:.2f})")
-            elif edge >= 0:
-                st.info(f"Valor leve: +{edge*100:.1f}% (Cuota justa: {1/prob_sel:.2f})")
-            else:
-                st.error(f"Sin valor: {edge*100:.1f}% (Cuota justa: {1/prob_sel:.2f})")
+            if edge > 0.05: st.success(f"VALOR FUERTE: +{edge*100:.1f}% (Cuota justa: {1/prob_sel:.2f})")
+            elif edge >= 0: st.info(f"Valor leve: +{edge*100:.1f}% (Cuota justa: {1/prob_sel:.2f})")
+            else: st.error(f"Sin valor: {edge*100:.1f}% (Cuota justa: {1/prob_sel:.2f})")
 
         with col_der:
-            st.markdown("<div class='fm-title'>Matriz de Marcadores (Local en filas \\ Visita en columnas)</div>", unsafe_allow_html=True)
+            st.markdown("<div class='fm-title'>Matriz de Marcadores</div>", unsafe_allow_html=True)
             max_p = float(np.max(m))
             html_tbl = "<table class='heatmap'><tr><th>L \\ V</th>" + "".join(f"<th>{j}</th>" for j in range(8)) + "</tr>"
             for i in range(8):
@@ -280,21 +273,46 @@ with tab1:
                 for j in range(8):
                     val = m[i, j]
                     ratio = val / max_p if max_p > 0 else 0
-                    alpha_c = round(0.12 + 0.78 * ratio, 2)
-                    bg = f"rgba(5, 150, 105, {alpha_c})" if ratio > 0.15 else "#1e293b"
+                    bg = f"rgba(5, 150, 105, {round(0.12 + 0.78 * ratio, 2)})" if ratio > 0.15 else "#1e293b"
                     html_tbl += f"<td style='background:{bg};'>{val*100:.1f}%</td>"
                 html_tbl += "</tr>"
-            html_tbl += "</table>"
-            st.markdown(html_tbl, unsafe_allow_html=True)
+            st.markdown(html_tbl + "</table>", unsafe_allow_html=True)
 
             st.markdown("<div class='fm-title' style='margin-top:14px;'>Top 5 Marcadores Exactos</div>", unsafe_allow_html=True)
-            df_t5 = pd.DataFrame([{
+            st.dataframe(pd.DataFrame([{
                 "Marcador": sc, "Probabilidad": f"{pr*100:.1f}%", "Cuota Justa": round(1/pr, 2), "Resultado": d
-            } for sc, pr, d in top5_marcs])
-            st.dataframe(df_t5, hide_index=True, use_container_width=True)
+            } for sc, pr, d in top5_marcs]), hide_index=True, use_container_width=True)
+
+        # Córners y Tarjetas Amarillas
+        st.markdown("<div class='fm-title' style='margin-top:10px;'>Córners y Tarjetas Amarillas</div>", unsafe_allow_html=True)
+        cc1, cc2 = st.columns(2)
+        with cc1:
+            if corners:
+                st.markdown(
+                    f"<div class='fm-card'><b>🚩 Córners Esperados: <span style='color:#38bdf8'>{corners['tot']:.1f}</span></b> "
+                    f"<span style='color:#94a3b8; font-size:13px;'>({loc_sel} {corners['l']:.1f} · {vis_sel} {corners['v']:.1f})</span><br><br>"
+                    f"• Más de 8.5: <b>{corners['o85']*100:.1f}%</b> (Cuota {1/corners['o85']:.2f})<br>"
+                    f"• Más de 9.5: <b>{corners['o95']*100:.1f}%</b> (Cuota {1/corners['o95']:.2f})<br>"
+                    f"• Más de 10.5: <b>{corners['o105']*100:.1f}%</b> (Cuota {1/corners['o105']:.2f})</div>",
+                    unsafe_allow_html=True
+                )
+            else:
+                st.info("Córners disponibles solo para las 10 ligas europeas.")
+        with cc2:
+            if tarjetas:
+                st.markdown(
+                    f"<div class='fm-card'><b>🟨 Amarillas Esperadas: <span style='color:#fbbf24'>{tarjetas['tot']:.1f}</span></b> "
+                    f"<span style='color:#94a3b8; font-size:13px;'>({loc_sel} {tarjetas['l']:.1f} · {vis_sel} {tarjetas['v']:.1f})</span><br><br>"
+                    f"• Más de 3.5: <b>{tarjetas['o35']*100:.1f}%</b> (Cuota {1/tarjetas['o35']:.2f})<br>"
+                    f"• Más de 4.5: <b>{tarjetas['o45']*100:.1f}%</b> (Cuota {1/tarjetas['o45']:.2f})<br>"
+                    f"• Más de 5.5: <b>{tarjetas['o55']*100:.1f}%</b> (Cuota {1/tarjetas['o55']:.2f})</div>",
+                    unsafe_allow_html=True
+                )
+            else:
+                st.info("Tarjetas disponibles solo para las 10 ligas europeas.")
 
         # Forma reciente
-        st.markdown("<div class='fm-title' style='margin-top:10px;'>Forma Reciente (Últimos 5 en Liga)</div>", unsafe_allow_html=True)
+        st.markdown("<div class='fm-title' style='margin-top:6px;'>Forma Reciente (Últimos 5 en Liga)</div>", unsafe_allow_html=True)
         cf1, cf2 = st.columns(2)
         for col_w, eq_n in [(cf1, loc_sel), (cf2, vis_sel)]:
             with col_w:
@@ -309,22 +327,21 @@ with tab1:
 
 with tab2:
     st.subheader("Top 10 Más Sólidos (Alta Probabilidad)")
-    if not df_sol.empty:
-        st.dataframe(df_sol, hide_index=True, use_container_width=True)
-    else:
-        st.info("Aún no hay Top 10 generado para los próximos días.")
+    if not df_sol.empty: st.dataframe(df_sol, hide_index=True, use_container_width=True)
+    else: st.info("Aún no hay Top 10 generado.")
+
+    st.subheader("Top 5 Córners y Tarjetas Amarillas")
+    if not df_cy.empty: st.dataframe(df_cy, hide_index=True, use_container_width=True)
+    else: st.info("Se generará en la próxima actualización automática.")
 
     st.subheader("Top Value Bets vs Bet365")
-    if not df_val.empty:
-        st.dataframe(df_val, hide_index=True, use_container_width=True)
-    else:
-        st.info("No hay Value Bets con cuotas Bet365 publicados para esta ventana.")
+    if not df_val.empty: st.dataframe(df_val, hide_index=True, use_container_width=True)
+    else: st.info("No hay Value Bets con cuotas Bet365 publicados para esta ventana.")
 
 with tab3:
     if not df_prox.empty:
         ligas_p = ["Todas"] + sorted(df_prox["Liga"].unique().tolist())
         f_liga = st.selectbox("Filtrar por Liga", ligas_p)
-        vista = df_prox if f_liga == "Todas" else df_prox[df_prox["Liga"] == f_liga]
-        st.dataframe(vista, hide_index=True, use_container_width=True)
+        st.dataframe(df_prox if f_liga == "Todas" else df_prox[df_prox["Liga"] == f_liga], hide_index=True, use_container_width=True)
     else:
-        st.info("No hay partidos próximos cargados en Proxima_Fecha.")
+        st.info("No hay partidos próximos cargados.")
