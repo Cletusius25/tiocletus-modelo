@@ -1,0 +1,45 @@
+name: Top 3 Picks para Mañana (21:00 Chile)
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 00:05 UTC = 21:05 Chile en verano (UTC-3). En invierno cambiar a "05 1 * * *"
+    - cron: "05 0 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  enviar-top3-manana:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar librerías
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Actualizar modelo y disparar Top 3 de mañana
+        env:
+          PITCHAPI_API_KEY: ${{ secrets.PITCHAPI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python actualizar_modelo.py
+          python top10_automatico.py
+          python top3_manana_telegram.py
+
+      - name: Guardar archivos actualizados en GitHub
+        run: |
+          git config user.name "TioCletus Bot"
+          git config user.email "bot@tiocletus.local"
+          git add Modelo_Dixon_Coles_12_Ligas.xlsx Top_10_Picks.xlsx ultimo_top10.txt
+          git diff --staged --quiet || git commit -m "Actualizacion nocturna 21:00 Chile"
+          git push
