@@ -1,4 +1,13 @@
 import os
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+def hoy_chile_str():
+    try:
+        tz = ZoneInfo("America/Santiago")
+    except Exception:
+        tz = timezone(timedelta(hours=-3))
+    return datetime.now(tz).date().strftime("%Y-%m-%d")
 import re
 import base64
 import requests
@@ -184,7 +193,7 @@ def logo_b64():
 
 
 @st.cache_data(ttl=300)
-def cargar_datos():
+def cargar_datos(mtime_modelo, mtime_top10):
     wb = openpyxl.load_workbook(ARCHIVO_MODELO, data_only=False)
     ws_p, ws_h, ws_f = wb["Parametros_Equipos"], wb["Historico_Resultados"], wb["Proxima_Fecha"]
 
@@ -379,7 +388,9 @@ if not os.path.exists(ARCHIVO_MODELO):
     st.error(f"No se encontró {ARCHIVO_MODELO}.")
     st.stop()
 
-parametros, historico, df_prox, df_sol, df_val, df_cy, actualizado = cargar_datos()
+mt_m = os.path.getmtime(ARCHIVO_MODELO)
+mt_t = os.path.getmtime(ARCHIVO_TOP10) if os.path.exists(ARCHIVO_TOP10) else 0
+parametros, historico, df_prox, df_sol, df_val, df_cy, actualizado = cargar_datos(mt_m, mt_t)
 df_roi_global = cargar_historial_roi()
 
 roi_pill_html = ""
@@ -600,12 +611,14 @@ with tab2:
 # TAB 3: PRÓXIMA FECHA
 # ==========================================
 with tab3:
-    if not df_prox.empty:
-        ligas_p = ["Todas"] + sorted(df_prox["Liga"].unique().tolist())
+    hoy_cl = hoy_chile_str()
+    df_prox_hoy = df_prox[df_prox["Fecha"] >= hoy_cl].copy() if not df_prox.empty else pd.DataFrame()
+    if not df_prox_hoy.empty:
+        ligas_p = ["Todas"] + sorted(df_prox_hoy["Liga"].unique().tolist())
         f_liga = st.selectbox("Filtrar por Liga", ligas_p)
-        st.dataframe(df_prox if f_liga == "Todas" else df_prox[df_prox["Liga"] == f_liga], hide_index=True, use_container_width=True)
+        st.dataframe(df_prox_hoy if f_liga == "Todas" else df_prox_hoy[df_prox_hoy["Liga"] == f_liga], hide_index=True, use_container_width=True)
     else:
-        st.info("No hay partidos próximos cargados.")
+        st.info(f"No hay partidos programados desde hoy ({hoy_cl}). Apenas se publique la próxima fecha aparecerán aquí solos.")
 
 # ==========================================
 # TAB 4: TRACK RECORD / ROI

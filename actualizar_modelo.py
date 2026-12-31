@@ -1,5 +1,6 @@
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
@@ -16,14 +17,12 @@ from openpyxl.drawing.image import Image as XLImage
 # ==========================================
 # CONFIGURACIÓN GENERAL (24 LIGAS)
 # ==========================================
-# Mantenemos el mismo nombre de archivo para no romper GitHub Actions ni Streamlit
 ARCHIVO_EXCEL = "Modelo_Dixon_Coles_12_Ligas.xlsx"
 PITCHAPI_KEY = os.getenv("PITCHAPI_API_KEY", "")
 
 TEMPORADAS_FD = ["2526", "2627"]
 XI_DECAIMIENTO = 0.0038  # Vida media ~180 días
 
-# 14 ligas de football-data.co.uk (Goles + Córners + Amarillas + Cuotas Bet365)
 LIGAS_FOOTBALL_DATA = {
     "Premier League": "E0",
     "Championship": "E1",
@@ -42,12 +41,11 @@ LIGAS_FOOTBALL_DATA = {
 }
 CODIGOS_A_LIGA = {v: k for k, v in LIGAS_FOOTBALL_DATA.items()}
 
-# 10 ligas de PitchAPI (resueltas automáticamente por nombre y país)
 LIGAS_PITCHAPI_CONFIG = [
     ("Eerste Divisie (Holanda 2)",     "Eerste Divisie",       ["ned", "nld", "nether"], "l_49KZaB"),
     ("Liga de Primera (Chile)",        "Liga de Primera",      ["chi", "chl", "chile"],  "l_3qNjzC"),
-    ("Arabia 1a (Saudi Pro League)",   "Saudi Pro League",     ["sau", "ksa", "saudi"],  None),
-    ("Arabia 2a (First Division)",     "Saudi First Division", ["sau", "ksa", "saudi"],  None),
+    ("Saudi Pro League (Arabia)",      "Saudi Pro League",     ["sau", "ksa", "saudi"],  None),
+    ("Saudi First Division (Arabia 2)","Saudi First Division", ["sau", "ksa", "saudi"],  None),
     ("Qatar Stars League",             "Qatar Stars League",   ["qat", "qatar"],         None),
     ("Liga MX (Mexico)",               "Liga MX",              ["mex", "mexico"],        None),
     ("MLS (USA)",                      "MLS",                  ["usa", "united states"], None),
@@ -55,6 +53,14 @@ LIGAS_PITCHAPI_CONFIG = [
     ("Serie B (Brasil)",               "Serie B",              ["bra", "brazil"],        None),
     ("Paulista A1 (Brasil)",           "Paulista A1",          ["bra", "brazil"],        None),
 ]
+
+
+def hoy_chile_str():
+    try:
+        tz = ZoneInfo("America/Santiago")
+    except Exception:
+        tz = timezone(timedelta(hours=-3))
+    return datetime.now(tz).date().strftime("%Y-%m-%d")
 
 
 # ==========================================
@@ -105,19 +111,16 @@ def cargar_fixtures_football_data():
 
 def buscar_liga_pitchapi(todas, nombre_obj, pais_claves, fallback_id=None):
     obj = nombre_obj.lower()
-    # 1) Exacto nombre + país
     for l in todas:
         pais = str(getattr(l, "country_code", getattr(l, "country", ""))).lower()
         nom = str(getattr(l, "name", "")).lower().strip()
         if nom == obj and any(pk in pais for pk in pais_claves):
             return l.id, list(l.seasons or [])
-    # 2) Parcial nombre + país
     for l in todas:
         pais = str(getattr(l, "country_code", getattr(l, "country", ""))).lower()
         nom = str(getattr(l, "name", "")).lower().strip()
         if obj in nom and any(pk in pais for pk in pais_claves):
             return l.id, list(l.seasons or [])
-    # 3) Fallback por ID conocido
     if fallback_id:
         for l in todas:
             if l.id == fallback_id:
@@ -128,6 +131,7 @@ def buscar_liga_pitchapi(todas, nombre_obj, pais_claves, fallback_id=None):
 def cargar_datos_pitchapi(client, league_id, temporadas_lista):
     filas_jugados, filas_proximos = [], []
     ultima_temp = temporadas_lista[-1]
+    hoy_cl = hoy_chile_str()
 
     for temp in temporadas_lista:
         try:
@@ -151,7 +155,7 @@ def cargar_datos_pitchapi(client, league_id, temporadas_lista):
                     "HC": np.nan, "AC": np.nan, "HY": np.nan, "AY": np.nan,
                     "Temporada": "ACTUAL" if temp == ultima_temp else "ANTERIOR",
                 })
-            elif temp == ultima_temp:
+            elif temp == ultima_temp and fecha_str >= hoy_cl:
                 hora = str(getattr(m, "time_utc", "") or "")[11:16]
                 filas_proximos.append({"Fecha": fecha_str, "Hora": hora, "HomeTeam": loc, "AwayTeam": vis})
 
@@ -170,7 +174,7 @@ def cargar_datos_pitchapi(client, league_id, temporadas_lista):
 
 
 # ==========================================
-# 2. MODELOS: GOLES (DIXON-COLES) + CÓRNERS + AMARILLAS
+# 2. MODELOS: GOLES + CÓRNERS + AMARILLAS
 # ==========================================
 def entrenar_dixon_coles(df, xi=XI_DECAIMIENTO):
     equipos = sorted(list(set(df["HomeTeam"]).union(set(df["AwayTeam"]))))
@@ -212,7 +216,9 @@ def entrenar_dixon_coles(df, xi=XI_DECAIMIENTO):
     alpha, beta = res.x[3 : 3 + n_eq], res.x[3 + n_eq : 3 + 2 * n_eq]
 
     ma, mb = np.mean(alpha), np.mean(beta)
-    alpha -= ma; beta -= mb; base += ma - mb
+    alpha -= ma
+    beta -= mb
+    base += ma - mb
 
     return {
         "equipos": equipos, "alpha": dict(zip(equipos, alpha)), "beta": dict(zip(equipos, beta)),
@@ -255,7 +261,9 @@ def entrenar_poisson_estadistica(df, col_h, col_a, xi=XI_DECAIMIENTO):
     alpha, beta = res.x[2 : 2 + n_eq], res.x[2 + n_eq : 2 + 2 * n_eq]
 
     ma, mb = np.mean(alpha), np.mean(beta)
-    alpha -= ma; beta -= mb; base += ma - mb
+    alpha -= ma
+    beta -= mb
+    base += ma - mb
 
     return {
         "alpha": dict(zip(equipos, alpha)), "beta": dict(zip(equipos, beta)),
@@ -362,7 +370,6 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
             fila_p += 1
     max_fila_param = fila_p - 1
 
-    # 32 espacios en columna K (MLS tiene 30 equipos)
     for r_k in range(2, 34):
         ws_param.cell(
             r_k, 11,
@@ -396,7 +403,7 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
     autoajustar_columnas(ws_hist)
     ws_hist.sheet_state = "hidden"
 
-    # HOJA OCULTA 3: Proxima_Fecha
+    # HOJA OCULTA 3: Proxima_Fecha (solo desde hoy hora Chile)
     ws_prox["A1"] = f"PREDICCIONES PRÓXIMA FECHA - {len(orden_ligas)} LIGAS (Actualizado: {ahora})"
     headers_prox = [
         "Liga", "Fecha", "Hora", "Local", "Visita", "xG Local", "xG Visita",
@@ -429,7 +436,10 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
                 "liga": liga, "fecha": p["Fecha"], "hora": p["Hora"],
                 "loc": p["HomeTeam"], "vis": p["AwayTeam"], "b1": None, "bx": None, "b2": None
             })
+
     lista_proximos.sort(key=lambda x: (x["fecha"], x["liga"]))
+    hoy_cl = hoy_chile_str()
+    lista_proximos = [x for x in lista_proximos if x["fecha"] >= hoy_cl]
 
     fila_prox = 4
     for item in lista_proximos:
@@ -440,7 +450,7 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
         ws_prox.append([
             item["liga"], item["fecha"], item["hora"], item["loc"], item["vis"],
             pred["lam"], pred["mu"], pred["prob_1"], pred["prob_x"], pred["prob_2"],
-            1.0/pred["prob_1"], 1.0/pred["prob_x"], 1.0/pred["prob_2"],
+            1.0 / pred["prob_1"], 1.0 / pred["prob_x"], 1.0 / pred["prob_2"],
             pred["over_25"], pred["under_25"], pred["btts"], pred["marcador_top"],
             item["b1"], item["bx"], item["b2"],
             f'=IF(ISNUMBER(R{fila_prox}), H{fila_prox}*R{fila_prox}-1, "")',
@@ -513,7 +523,8 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
     for nombre_logo in ["logo_tiocletus.png", "logo_tiocletus.jpg", "logo_tiocletus.jpeg"]:
         if os.path.exists(nombre_logo):
             img_logo = XLImage(nombre_logo)
-            img_logo.width = 68; img_logo.height = 68
+            img_logo.width = 68
+            img_logo.height = 68
             ws_dash.add_image(img_logo, "O1")
             break
 
@@ -522,35 +533,50 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
     pintar_card_cuerpo(2, 5, 6, 11)
 
     for r_lbl, r_val, txt_lbl, val_def in [(5, 6, "LIGA", "La Liga"), (7, 8, "EQUIPO LOCAL", "Real Madrid"), (9, 10, "EQUIPO VISITA", "Barcelona")]:
-        cl = ws_dash.cell(r_lbl, 2, txt_lbl); cl.font = F_MUTED; cl.alignment = Alignment(horizontal="left", vertical="bottom", indent=1)
+        cl = ws_dash.cell(r_lbl, 2, txt_lbl)
+        cl.font = F_MUTED
+        cl.alignment = Alignment(horizontal="left", vertical="bottom", indent=1)
         ws_dash.row_dimensions[r_lbl].height = 17
-        cv = ws_dash.cell(r_val, 2, val_def); cv.font = F_GOLD_B; cv.fill = BG_INPUT; cv.border = BORDER_SEL; cv.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        cv = ws_dash.cell(r_val, 2, val_def)
+        cv.font = F_GOLD_B
+        cv.fill = BG_INPUT
+        cv.border = BORDER_SEL
+        cv.alignment = Alignment(horizontal="left", vertical="center", indent=1)
         ws_dash.row_dimensions[r_val].height = 23
 
     dv_liga = DataValidation(type="list", formula1=f"Parametros_Equipos!$L$2:$L${1 + len(orden_ligas)}", allow_blank=False)
-    ws_dash.add_data_validation(dv_liga); dv_liga.add("B6")
+    ws_dash.add_data_validation(dv_liga)
+    dv_liga.add("B6")
     dv_eq = DataValidation(type="list", formula1="Parametros_Equipos!$K$2:$K$33", allow_blank=False)
-    ws_dash.add_data_validation(dv_eq); dv_eq.add("B8"); dv_eq.add("B10")
+    ws_dash.add_data_validation(dv_eq)
+    dv_eq.add("B8")
+    dv_eq.add("B10")
 
     ws_dash.merge_cells("C5:D5"); ws_dash["C5"] = "=$B$8"
     ws_dash.merge_cells("E5:F5"); ws_dash["E5"] = "=$B$10"
     for cc in range(3, 7):
-        c = ws_dash.cell(5, cc); c.font = Font(color="38BDF8" if cc < 5 else "A78BFA", bold=True, size=10); c.fill = BG_SUBHDR; c.alignment = Alignment(horizontal="center", vertical="center")
+        c = ws_dash.cell(5, cc)
+        c.font = Font(color="38BDF8" if cc < 5 else "A78BFA", bold=True, size=10)
+        c.fill = BG_SUBHDR
+        c.alignment = Alignment(horizontal="center", vertical="center")
 
     ws_dash.merge_cells("C6:D6"); ws_dash["C6"] = "=EXP(D10+D7-F8+C11)"
     ws_dash.merge_cells("E6:F6"); ws_dash["E6"] = "=EXP(D10+F7-D8)"
     for c_ref, col_hex in [("C6", "38BDF8"), ("E6", "A78BFA")]:
-        c = ws_dash[c_ref]; c.number_format = "0.00"; c.font = Font(color=col_hex, bold=True, size=16); c.alignment = Alignment(horizontal="center", vertical="center")
+        c = ws_dash[c_ref]
+        c.number_format = "0.00"
+        c.font = Font(color=col_hex, bold=True, size=16)
+        c.alignment = Alignment(horizontal="center", vertical="center")
 
     rango_a = f"Parametros_Equipos!$A$2:$A${max_fila_param}"
     stats_pairs = [
         (7, "Ataque L", f'=IFERROR(INDEX(Parametros_Equipos!$D$2:$D${max_fila_param},MATCH($B$6&"|"&$B$8,{rango_a},0)),0)',
             "Ataque V", f'=IFERROR(INDEX(Parametros_Equipos!$D$2:$D${max_fila_param},MATCH($B$6&"|"&$B$10,{rango_a},0)),0)'),
-        (8, "Defensa L",f'=IFERROR(INDEX(Parametros_Equipos!$E$2:$E${max_fila_param},MATCH($B$6&"|"&$B$8,{rango_a},0)),0)',
-            "Defensa V",f'=IFERROR(INDEX(Parametros_Equipos!$E$2:$E${max_fila_param},MATCH($B$6&"|"&$B$10,{rango_a},0)),0)'),
+        (8, "Defensa L", f'=IFERROR(INDEX(Parametros_Equipos!$E$2:$E${max_fila_param},MATCH($B$6&"|"&$B$8,{rango_a},0)),0)',
+            "Defensa V", f'=IFERROR(INDEX(Parametros_Equipos!$E$2:$E${max_fila_param},MATCH($B$6&"|"&$B$10,{rango_a},0)),0)'),
         (9, "Rating L", "=D7+D8", "Rating V", "=F7+F8"),
-        (10,"Base Liga",f'=IFERROR(INDEX(Parametros_Equipos!$F$2:$F${max_fila_param},MATCH($B$6&"|"&$B$8,{rango_a},0)),0)',
-            "Factor Rho",f'=IFERROR(INDEX(Parametros_Equipos!$H$2:$H${max_fila_param},MATCH($B$6&"|"&$B$8,{rango_a},0)),0)'),
+        (10, "Base Liga", f'=IFERROR(INDEX(Parametros_Equipos!$F$2:$F${max_fila_param},MATCH($B$6&"|"&$B$8,{rango_a},0)),0)',
+             "Factor Rho", f'=IFERROR(INDEX(Parametros_Equipos!$H$2:$H${max_fila_param},MATCH($B$6&"|"&$B$8,{rango_a},0)),0)'),
     ]
     for r, l1, f1, l2, f2 in stats_pairs:
         ws_dash.cell(r, 3, l1).font = F_MUTED; ws_dash.cell(r, 3).alignment = Alignment(horizontal="right", vertical="center")
@@ -563,7 +589,8 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
     cg.font = F_WHITE; cg.number_format = "0.000"; cg.alignment = Alignment(horizontal="center", vertical="center")
     ws_dash.merge_cells("D11:F11")
     cp_g = ws_dash.cell(11, 4, '="+" & TEXT(EXP(C11)-1,"0.0%") & " goles en casa"'); cp_g.font = F_CYAN_B; cp_g.alignment = Alignment(horizontal="center", vertical="center")
-    ws_dash.row_dimensions[11].height = 21; ws_dash.row_dimensions[12].height = 10
+    ws_dash.row_dimensions[11].height = 21
+    ws_dash.row_dimensions[12].height = 10
 
     titulo_card("B13:F13", "2. MERCADOS Y CALCULADORA DE VALOR")
     ws_dash.row_dimensions[13].height = 22
@@ -611,12 +638,20 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
         cr = ws_dash.cell(r, 8, i); cr.font = F_CYAN_B; cr.fill = BG_SUBHDR; cr.alignment = Alignment(horizontal="center", vertical="center")
         for j in range(8):
             col_let = get_column_letter(9 + j)
-            if i == 0 and j == 0: f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1-$C$6*$E$6*$F$10)"
-            elif i == 0 and j == 1: f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1+$C$6*$F$10)"
-            elif i == 1 and j == 0: f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1+$E$6*$F$10)"
-            elif i == 1 and j == 1: f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1-$F$10)"
-            else: f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)"
-            c = ws_dash.cell(r, 9 + j, f_c); c.number_format = "0.0%"; c.font = Font(color="F8FAFC", size=9); c.alignment = Alignment(horizontal="center", vertical="center")
+            if i == 0 and j == 0:
+                f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1-$C$6*$E$6*$F$10)"
+            elif i == 0 and j == 1:
+                f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1+$C$6*$F$10)"
+            elif i == 1 and j == 0:
+                f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1+$E$6*$F$10)"
+            elif i == 1 and j == 1:
+                f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1-$F$10)"
+            else:
+                f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)"
+            c = ws_dash.cell(r, 9 + j, f_c)
+            c.number_format = "0.0%"
+            c.font = Font(color="F8FAFC", size=9)
+            c.alignment = Alignment(horizontal="center", vertical="center")
     ws_dash.conditional_formatting.add("I6:P13", ColorScaleRule(start_type="min", start_color="1E293B", end_type="max", end_color="059669"))
 
     for k in range(64):
