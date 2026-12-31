@@ -1,6 +1,8 @@
 import os
 import re
 import base64
+import unicodedata
+import difflib
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import requests
@@ -23,45 +25,61 @@ ALIAS_ESCUDOS = {
     "Newcastle": "Newcastle United", "Tottenham": "Tottenham Hotspur",
     "West Ham": "West Ham United", "Brighton": "Brighton and Hove Albion",
     "Leeds": "Leeds United", "Leicester": "Leicester City",
-    "Ath Madrid": "Atletico Madrid", "Ath Bilbao": "Athletic Bilbao",
+    "Ipswich": "Ipswich Town", "Coventry": "Coventry City", "Bournemouth": "AFC Bournemouth",
+    "West Brom": "West Bromwich Albion", "Preston": "Preston North End", "QPR": "Queens Park Rangers",
+    "Sheffield Weds": "Sheffield Wednesday",
+    "Ath Madrid": "Atletico Madrid", "Ath Bilbao": "Athletic Club",
     "Betis": "Real Betis", "Celta": "Celta Vigo", "Sociedad": "Real Sociedad",
     "Espanol": "Espanyol", "Vallecano": "Rayo Vallecano",
     "La Coruna": "Deportivo La Coruna", "Alaves": "Deportivo Alaves",
-    "Inter": "Inter Milan", "Milan": "AC Milan", "Roma": "AS Roma",
+    "Sp Gijon": "Sporting Gijon", "Santander": "Racing Santander",
+    "Inter": "Inter Milan", "Milan": "AC Milan", "Roma": "AS Roma", "Verona": "Hellas Verona",
     "Dortmund": "Borussia Dortmund", "Ein Frankfurt": "Eintracht Frankfurt",
-    "Leverkusen": "Bayer Leverkusen", "Paris SG": "Paris Saint-Germain",
-    "Sp Braga": "SC Braga", "Sp Lisbon": "Sporting CP",
-    "PSV Eindhoven": "PSV", "AZ Alkmaar": "AZ",
-    "Colo Colo": "Colo-Colo", "U. De Chile": "Universidad de Chile",
-    "U. Catolica": "Universidad Catolica",
-    "Coventry": "Coventry City", "Bournemouth": "AFC Bournemouth",
+    "M'gladbach": "Borussia Monchengladbach", "Leverkusen": "Bayer Leverkusen",
+    "St Pauli": "FC St. Pauli", "FC Koln": "FC Cologne",
+    "Paris SG": "Paris Saint-Germain", "St Etienne": "Saint-Etienne",
+    "Sp Braga": "SC Braga", "Sp Lisbon": "Sporting CP", "Guimaraes": "Vitoria Guimaraes",
+    "Estrela": "Estrela da Amadora",
+    "PSV Eindhoven": "PSV", "AZ Alkmaar": "AZ", "For Sittard": "Fortuna Sittard",
+    "Nijmegen": "NEC Nijmegen", "Zwolle": "PEC Zwolle",
+    "St. Truiden": "Sint-Truiden", "Union SG": "Union Saint-Gilloise", "Standard": "Standard Liege",
+    "Hearts": "Heart of Midlothian", "St Mirren": "St. Mirren", "St Johnstone": "St. Johnstone",
+    "Partick": "Partick Thistle", "Raith Rvs": "Raith Rovers", "Ayr": "Ayr United",
+    "Morton": "Greenock Morton", "Airdrie Utd": "Airdrieonians",
+    "Olympiakos": "Olympiacos", "PAOK": "PAOK Salonika", "AEK": "AEK Athens",
+    "Al Hazem": "Al Hazm", "Al Kholood": "Al-Kholood",
+    "Colo Colo": "Colo-Colo", "U. De Chile": "Universidad de Chile", "U. Catolica": "Universidad Catolica",
+    "Guadalajara": "CD Guadalajara", "Pumas": "Pumas UNAM", "America": "Club America",
+    "Atletico-MG": "Atletico Mineiro", "Athletico-PR": "Athletico Paranaense",
+    "Bragantino": "Red Bull Bragantino", "Vasco": "Vasco da Gama", "Vitoria": "EC Vitoria",
 }
 
-MAPA_LIGAS_TSDB = {
-    "Premier League":                  ("England",      ["english premier league"]),
-    "Championship":                    ("England",      ["english league championship"]),
-    "La Liga":                         ("Spain",        ["spanish la liga"]),
-    "La Liga 2 (Espana)":              ("Spain",        ["spanish la liga 2", "la liga 2", "segunda"]),
-    "Serie A":                         ("Italy",        ["italian serie a"]),
-    "Bundesliga":                      ("Germany",      ["german bundesliga"]),
-    "Ligue 1":                         ("France",       ["french ligue 1"]),
-    "Eredivisie (Holanda)":            ("Netherlands",  ["dutch eredivisie", "eredivisie"]),
-    "Eerste Divisie (Holanda 2)":      ("Netherlands",  ["eerste divisie"]),
-    "Pro League (Belgica)":            ("Belgium",      ["belgian pro league", "pro league", "first division a"]),
-    "Liga Portugal":                   ("Portugal",     ["portuguese primeira liga", "primeira liga"]),
-    "Super Lig (Turquia)":             ("Turkey",       ["turkish super lig", "super lig"]),
-    "Premiership (Escocia)":           ("Scotland",     ["scottish premier", "premiership"]),
-    "Championship (Escocia 2)":        ("Scotland",     ["scottish championship"]),
-    "Super League (Grecia)":           ("Greece",       ["greek superleague", "super league"]),
-    "Liga de Primera (Chile)":         ("Chile",        ["chilean primera", "primera"]),
-    "Saudi Pro League (Arabia)":       ("Saudi Arabia", ["pro league", "saudi"]),
-    "Saudi First Division (Arabia 2)": ("Saudi Arabia", ["first division", "division 1"]),
-    "Qatar Stars League":              ("Qatar",        ["stars league", "qatar"]),
-    "Liga MX (Mexico)":                ("Mexico",       ["mexican primera", "liga mx"]),
-    "MLS (USA)":                       ("United States",["american major league soccer", "major league soccer", "mls"]),
-    "Serie A (Brasil)":                ("Brazil",       ["brazilian serie a", "serie a"]),
-    "Serie B (Brasil)":                ("Brazil",       ["brazilian serie b", "serie b"]),
-    "Paulista A1 (Brasil)":            ("Brazil",       ["paulista"]),
+# Código ESPN + datos de respaldo TheSportsDB para las 24 ligas
+MAPA_LIGAS_FUENTES = {
+    "Premier League":                  ("eng.1",             "England",       ["english premier league"]),
+    "Championship":                    ("eng.2",             "England",       ["english league championship"]),
+    "La Liga":                         ("esp.1",             "Spain",         ["spanish la liga"]),
+    "La Liga 2 (Espana)":              ("esp.2",             "Spain",         ["spanish la liga 2", "la liga 2"]),
+    "Serie A":                         ("ita.1",             "Italy",         ["italian serie a"]),
+    "Bundesliga":                      ("ger.1",             "Germany",       ["german bundesliga"]),
+    "Ligue 1":                         ("fra.1",             "France",        ["french ligue 1"]),
+    "Eredivisie (Holanda)":            ("ned.1",             "Netherlands",   ["dutch eredivisie", "eredivisie"]),
+    "Eerste Divisie (Holanda 2)":      ("ned.2",             "Netherlands",   ["eerste divisie"]),
+    "Pro League (Belgica)":            ("bel.1",             "Belgium",       ["belgian pro league", "pro league"]),
+    "Liga Portugal":                   ("por.1",             "Portugal",      ["portuguese primeira liga", "primeira liga"]),
+    "Super Lig (Turquia)":             ("tur.1",             "Turkey",        ["turkish super lig", "super lig"]),
+    "Premiership (Escocia)":           ("sco.1",             "Scotland",      ["scottish premier", "premiership"]),
+    "Championship (Escocia 2)":        ("sco.2",             "Scotland",      ["scottish championship"]),
+    "Super League (Grecia)":           ("gre.1",             "Greece",        ["greek superleague", "super league"]),
+    "Liga de Primera (Chile)":         ("chi.1",             "Chile",         ["chilean primera", "primera"]),
+    "Saudi Pro League (Arabia)":       ("ksa.1",             "Saudi Arabia",  ["pro league", "saudi"]),
+    "Saudi First Division (Arabia 2)": ("ksa.2",             "Saudi Arabia",  ["first division", "division 1"]),
+    "Qatar Stars League":              ("qat.1",             "Qatar",         ["stars league", "qatar"]),
+    "Liga MX (Mexico)":                ("mex.1",             "Mexico",        ["mexican primera", "liga mx"]),
+    "MLS (USA)":                       ("usa.1",             "United States", ["major league soccer", "mls"]),
+    "Serie A (Brasil)":                ("bra.1",             "Brazil",        ["brazilian serie a", "serie a"]),
+    "Serie B (Brasil)":                ("bra.2",             "Brazil",        ["brazilian serie b", "serie b"]),
+    "Paulista A1 (Brasil)":            ("bra.camp.paulista", "Brazil",        ["paulista"]),
 }
 
 SVG_TELEGRAM = (
@@ -124,7 +142,6 @@ st.markdown("""
 }
 .hero-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .hero-team { flex: 1; min-width: 140px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; }
-.hero-crest { width: 72px; height: 72px; object-fit: contain; filter: drop-shadow(0 4px 10px rgba(0,0,0,0.5)); }
 .hero-tname { font-size: 20px; font-weight: 900; color: #ffffff; letter-spacing: 0.3px; }
 .hero-meta { font-size: 11px; color: #94a3b8; font-weight: 600; }
 .hero-center { text-align: center; min-width: 180px; }
@@ -173,30 +190,20 @@ st.markdown("""
 .badge-d { background:#64748b; color:#fff; padding:4px 10px; border-radius:6px; font-weight:800; font-size:12px; display:inline-block; margin-right:5px; }
 .badge-l { background:#dc2626; color:#fff; padding:4px 10px; border-radius:6px; font-weight:800; font-size:12px; display:inline-block; margin-right:5px; }
 
-/* Tarjetas de Próxima Fecha con Escudos */
-.fx-card {
-  background: #141821; border: 1px solid #252b3b; border-radius: 12px;
-  padding: 12px 16px; margin-bottom: 10px;
-}
+.fx-card { background: #141821; border: 1px solid #252b3b; border-radius: 12px; padding: 12px 16px; margin-bottom: 10px; }
 .fx-top {
   display: flex; justify-content: space-between; align-items: center;
   border-bottom: 1px solid #1f2636; padding-bottom: 8px; margin-bottom: 10px;
   font-size: 11.5px; color: #94a3b8; font-weight: 700;
 }
 .fx-league { display: inline-flex; align-items: center; gap: 7px; color: #f8fafc; font-weight: 800; }
-.fx-league img { width: 20px; height: 20px; object-fit: contain; }
-.fx-main {
-  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
-}
-.fx-matchup {
-  display: flex; align-items: center; gap: 10px; flex: 1.4; min-width: 260px; flex-wrap: wrap;
-}
+.fx-league img { width: 22px; height: 22px; object-fit: contain; }
+.fx-main { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.fx-matchup { display: flex; align-items: center; gap: 10px; flex: 1.4; min-width: 260px; flex-wrap: wrap; }
 .fx-team { display: inline-flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 900; color: #ffffff; }
 .fx-team img { width: 28px; height: 28px; object-fit: contain; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.4)); }
 .fx-vs { font-size: 11px; font-weight: 900; color: #e50914; background: #1f2636; padding: 2px 7px; border-radius: 6px; }
-.fx-metrics {
-  display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #cbd5e1; font-weight: 700;
-}
+.fx-metrics { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: #cbd5e1; font-weight: 700; }
 .fx-pill { background: #1c2230; border: 1px solid #2b3347; padding: 4px 10px; border-radius: 8px; white-space: nowrap; }
 
 table.heatmap { width:100%; border-collapse:collapse; text-align:center; font-size:13px; }
@@ -218,6 +225,12 @@ def hoy_chile_str():
     except Exception:
         tz = timezone(timedelta(hours=-3))
     return datetime.now(tz).date().strftime("%Y-%m-%d")
+
+
+def normalizar(texto):
+    s = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode("ascii")
+    s = s.lower().replace("-", " ").replace(".", " ").replace("'", "")
+    return re.sub(r"\s+", " ", s).strip()
 
 
 def logo_b64():
@@ -316,13 +329,47 @@ def cargar_historial_roi(mtime_hist):
     return df
 
 
+# ==========================================
+# MOTOR DOBLE DE ESCUDOS (FUENTE 1: ESPN + FUENTE 2: THESPORTSDB)
+# ==========================================
 @st.cache_data(ttl=86400)
-def obtener_ligas_pais_tsdb(country):
+def cargar_liga_espn(espn_code):
+    if not espn_code:
+        return None, {}
+    try:
+        r = requests.get(
+            f"https://site.api.espn.com/apis/site/v2/sports/soccer/{espn_code}/teams",
+            params={"limit": 100}, timeout=6
+        )
+        if r.status_code != 200:
+            return None, {}
+        data = r.json()
+        lg = data.get("sports", [{}])[0].get("leagues", [{}])[0]
+        logos_lg = lg.get("logos") or []
+        logo_liga = logos_lg[0].get("href") if logos_lg else None
+
+        mapa = {}
+        for item in lg.get("teams") or []:
+            t = item.get("team", {})
+            logos_t = t.get("logos") or []
+            if not logos_t:
+                continue
+            url_t = logos_t[0].get("href")
+            for campo in ["displayName", "shortDisplayName", "name", "location"]:
+                val = normalizar(t.get(campo, ""))
+                if val and len(val) >= 3:
+                    mapa[val] = url_t
+        return logo_liga, mapa
+    except Exception:
+        return None, {}
+
+
+@st.cache_data(ttl=86400)
+def cargar_ligas_pais_tsdb(country):
     try:
         r = requests.get(
             "https://www.thesportsdb.com/api/v1/json/123/search_all_leagues.php",
-            params={"c": country, "s": "Soccer"},
-            timeout=6,
+            params={"c": country, "s": "Soccer"}, timeout=6
         )
         return r.json().get("countrys") or r.json().get("countries") or []
     except Exception:
@@ -330,72 +377,106 @@ def obtener_ligas_pais_tsdb(country):
 
 
 @st.cache_data(ttl=86400)
-def obtener_info_liga_tsdb(liga):
-    info = MAPA_LIGAS_TSDB.get(liga)
-    if not info:
-        return None, None
-    country, keywords = info
-    ligas_c = obtener_ligas_pais_tsdb(country)
-    for kw in keywords:
-        for item in ligas_c:
-            nom = str(item.get("strLeague", "")).lower()
-            alt = str(item.get("strLeagueAlternate", "")).lower()
-            if kw in nom or kw in alt:
-                return item.get("idLeague"), item.get("strBadge")
-    return None, None
-
-
-@st.cache_data(ttl=86400)
-def obtener_escudos_por_liga_id(id_league):
+def cargar_escudos_tsdb_por_id(id_league):
     if not id_league:
         return {}
     try:
         r = requests.get(
             "https://www.thesportsdb.com/api/v1/json/123/lookup_all_teams.php",
-            params={"id": id_league},
-            timeout=6,
+            params={"id": id_league}, timeout=6
         )
-        teams = r.json().get("teams") or []
         mapa = {}
-        for t in teams:
+        for t in (r.json().get("teams") or []):
             badge = t.get("strBadge")
             if not badge:
                 continue
             for campo in ["strTeam", "strTeamShort", "strAlternate"]:
-                val = str(t.get(campo) or "").strip().lower()
-                if val:
-                    for parte in val.split(","):
-                        p = parte.strip()
-                        if p:
-                            mapa[p] = badge
+                raw = str(t.get(campo) or "")
+                for parte in raw.split(","):
+                    nv = normalizar(parte)
+                    if nv and len(nv) >= 3:
+                        mapa[nv] = badge
         return mapa
     except Exception:
         return {}
 
 
 @st.cache_data(ttl=86400)
-def obtener_escudo_url(liga, equipo):
-    # 1) Buscar primero en el lote completo de la liga (1 sola petición por liga)
-    id_league, _ = obtener_info_liga_tsdb(liga)
-    if id_league:
-        mapa_liga = obtener_escudos_por_liga_id(id_league)
-        alias_eq = ALIAS_ESCUDOS.get(equipo, equipo).lower()
-        for candidato in [equipo.lower(), alias_eq, equipo.replace("-", " ").lower()]:
-            if candidato in mapa_liga:
-                return mapa_liga[candidato]
+def obtener_logo_liga(liga):
+    info = MAPA_LIGAS_TSDB = MAPA_LIGAS_FUENTES.get(liga)
+    if not info:
+        return None
+    espn_code, country, keywords = info
 
-    # 2) Fallback individual por nombre
-    busqueda = "Everton de Vina del Mar" if ("Chile" in liga and equipo == "Everton") else ALIAS_ESCUDOS.get(equipo, equipo)
-    try:
-        r = requests.get("https://www.thesportsdb.com/api/v1/json/123/searchteams.php", params={"t": busqueda}, timeout=5)
-        teams = [t for t in (r.json().get("teams") or []) if t.get("strSport") == "Soccer"]
-        if "Chile" in liga:
-            ch = [t for t in teams if t.get("strCountry") == "Chile"]
-            if ch: teams = ch
-        if teams and teams[0].get("strBadge"):
-            return teams[0]["strBadge"]
-    except Exception:
-        pass
+    # Fuente 1: ESPN
+    logo_espn, _ = cargar_liga_espn(espn_code)
+    if logo_espn:
+        return logo_espn
+
+    # Fuente 2: TheSportsDB
+    ligas_c = cargar_ligas_pais_tsdb(country)
+    for kw in keywords:
+        for item in ligas_c:
+            nom = normalizar(item.get("strLeague", ""))
+            alt = normalizar(item.get("strLeagueAlternate", ""))
+            if kw in nom or kw in alt:
+                if item.get("strBadge"):
+                    return item["strBadge"]
+    return None
+
+
+def buscar_en_mapa(mapa, equipo):
+    if not mapa:
+        return None
+    alias = ALIAS_ESCUDOS.get(equipo, equipo)
+    for cand in [normalizar(equipo), normalizar(alias)]:
+        if cand in mapa:
+            return mapa[cand]
+    # Coincidencia aproximada dentro de los equipos de esa misma liga
+    claves = list(mapa.keys())
+    for cand in [normalizar(alias), normalizar(equipo)]:
+        similares = difflib.get_close_matches(cand, claves, n=1, cutoff=0.76)
+        if similares:
+            return mapa[similares[0]]
+    return None
+
+
+@st.cache_data(ttl=86400)
+def obtener_escudo_url(liga, equipo):
+    info = MAPA_LIGAS_FUENTES.get(liga)
+
+    # 1) Fuente 1: ESPN (rápido, completo, en lote por liga)
+    if info:
+        espn_code, country, keywords = info
+        _, mapa_espn = cargar_liga_espn(espn_code)
+        url = buscar_en_mapa(mapa_espn, equipo)
+        if url:
+            return url
+
+        # 2) Fuente 2A: TheSportsDB en lote por liga
+        ligas_c = cargar_ligas_pais_tsdb(country)
+        for kw in keywords:
+            for item in ligas_c:
+                nom = normalizar(item.get("strLeague", ""))
+                if kw in nom:
+                    mapa_tsdb = cargar_escudos_tsdb_por_id(item.get("idLeague"))
+                    url2 = buscar_en_mapa(mapa_tsdb, equipo)
+                    if url2:
+                        return url2
+
+    # 3) Fuente 2B: Búsqueda individual en TheSportsDB
+    busq = "Everton de Vina del Mar" if ("Chile" in liga and equipo == "Everton") else ALIAS_ESCUDOS.get(equipo, equipo)
+    for intento in [busq, busq.replace("-", " ")]:
+        try:
+            r = requests.get("https://www.thesportsdb.com/api/v1/json/123/searchteams.php", params={"t": intento}, timeout=5)
+            teams = [t for t in (r.json().get("teams") or []) if t.get("strSport") == "Soccer"]
+            if "Chile" in liga:
+                ch = [t for t in teams if t.get("strCountry") == "Chile"]
+                if ch: teams = ch
+            if teams and teams[0].get("strBadge"):
+                return teams[0]["strBadge"]
+        except Exception:
+            pass
     return None
 
 
@@ -432,18 +513,12 @@ def calcular_matriz(params_liga, local, visita, max_goles=7):
     btts = float(np.sum(m[1:, 1:]))
 
     mercados = [
-        (f"Victoria {local} (1)", p1, "#2563eb"),
-        ("Empate (X)", px, "#64748b"),
-        (f"Victoria {visita} (2)", p2, "#e50914"),
-        (f"{local} o Empate (1X)", p1 + px, "#10b981"),
-        (f"Empate o {visita} (X2)", px + p2, "#10b981"),
-        ("Más de 1.5 Goles", o15, "#38bdf8"),
-        ("Más de 2.5 Goles", o25, "#38bdf8"),
-        ("Menos de 2.5 Goles", 1.0 - o25, "#94a3b8"),
-        ("Más de 3.5 Goles", o35, "#38bdf8"),
-        ("Ambos Marcan (BTTS)", btts, "#f59e0b"),
+        (f"Victoria {local} (1)", p1, "#2563eb"), ("Empate (X)", px, "#64748b"),
+        (f"Victoria {visita} (2)", p2, "#e50914"), (f"{local} o Empate (1X)", p1 + px, "#10b981"),
+        (f"Empate o {visita} (X2)", px + p2, "#10b981"), ("Más de 1.5 Goles", o15, "#38bdf8"),
+        ("Más de 2.5 Goles", o25, "#38bdf8"), ("Menos de 2.5 Goles", 1.0 - o25, "#94a3b8"),
+        ("Más de 3.5 Goles", o35, "#38bdf8"), ("Ambos Marcan (BTTS)", btts, "#f59e0b"),
     ]
-
     utiles = [x for x in mercados if 0.62 <= x[1] <= 0.88]
     pick_top = sorted(utiles, key=lambda x: x[1], reverse=True)[0] if utiles else sorted(mercados, key=lambda x: x[1], reverse=True)[0]
 
@@ -460,7 +535,6 @@ def calcular_matriz(params_liga, local, visita, max_goles=7):
         cv = float(np.exp(pl["c_base"] + pv["c_alpha"] - pl["c_beta"]))
         ct = cl + cv
         corners = {"l": cl, "v": cv, "tot": ct, "o85": float(1 - poisson.cdf(8, ct)), "o95": float(1 - poisson.cdf(9, ct)), "o105": float(1 - poisson.cdf(10, ct))}
-
     if pl["y_base"] is not None and pv["y_base"] is not None:
         yl = float(np.exp(pl["y_base"] + pl["y_alpha"] - pv["y_beta"] + pl["y_gamma"]))
         yv = float(np.exp(pl["y_base"] + pv["y_alpha"] - pl["y_beta"]))
@@ -531,9 +605,6 @@ tab1, tab2, tab3, tab4 = st.tabs([
     "📈 Track Record / ROI",
 ])
 
-# ==========================================
-# TAB 1: MATCHCAST ESTILO ESPN
-# ==========================================
 with tab1:
     ligas = list(parametros.keys())
     col_s1, col_s2, col_s3 = st.columns(3)
@@ -552,37 +623,28 @@ with tab1:
         url_l, url_v = obtener_escudo_url(liga_sel, loc_sel), obtener_escudo_url(liga_sel, vis_sel)
 
         st.markdown(
-            f'<div class="hero-board">'
-            f'<div class="hero-row">'
-            f'<div class="hero-team">{escudo_html(url_l, loc_sel, "#2563eb", 72)}'
-            f'<div class="hero-tname">{loc_sel}</div>'
+            f'<div class="hero-board"><div class="hero-row">'
+            f'<div class="hero-team">{escudo_html(url_l, loc_sel, "#2563eb", 72)}<div class="hero-tname">{loc_sel}</div>'
             f'<div class="hero-meta">ATQ {pl["alpha"]:.2f} · DEF {pl["beta"]:.2f} · RTG {pl["alpha"]+pl["beta"]:.2f}</div></div>'
             f'<div class="hero-center"><div class="xg-lbl">Goles Esperados (xG)</div>'
             f'<div class="xg-score">{lam:.2f} <span style="color:#475569;font-size:30px;">-</span> {mu:.2f}</div>'
             f'<div class="xg-sub">Ventaja Local +{(np.exp(pl["gamma"])-1)*100:.1f}% · Rho {pl["rho"]:.3f}</div></div>'
-            f'<div class="hero-team">{escudo_html(url_v, vis_sel, "#e50914", 72)}'
-            f'<div class="hero-tname">{vis_sel}</div>'
+            f'<div class="hero-team">{escudo_html(url_v, vis_sel, "#e50914", 72)}<div class="hero-tname">{vis_sel}</div>'
             f'<div class="hero-meta">ATQ {pv["alpha"]:.2f} · DEF {pv["beta"]:.2f} · RTG {pv["alpha"]+pv["beta"]:.2f}</div></div>'
-            f'</div>'
-            f'<div class="prob-bar-wrap">'
-            f'<div class="prob-bar-labels">'
+            f'</div><div class="prob-bar-wrap"><div class="prob-bar-labels">'
             f'<span style="color:#60a5fa;">{loc_sel} {p1*100:.1f}%</span>'
             f'<span style="color:#94a3b8;">Empate {px*100:.1f}%</span>'
             f'<span style="color:#f87171;">{vis_sel} {p2*100:.1f}%</span></div>'
-            f'<div class="prob-bar">'
-            f'<div style="width:{p1*100:.1f}%;background:#2563eb;"></div>'
+            f'<div class="prob-bar"><div style="width:{p1*100:.1f}%;background:#2563eb;"></div>'
             f'<div style="width:{px*100:.1f}%;background:#64748b;"></div>'
-            f'<div style="width:{p2*100:.1f}%;background:#e50914;"></div>'
-            f'</div></div></div>',
+            f'<div style="width:{p2*100:.1f}%;background:#e50914;"></div></div></div></div>',
             unsafe_allow_html=True,
         )
 
         pk_nom, pk_prob, _ = pick_top
         st.markdown(
-            f'<div class="pick-banner">'
-            f'<div><div class="pb-kicker">PICK MÁS SÓLIDO · MODELO DIXON-COLES</div>'
-            f'<div class="pb-title">🔥 {pk_nom}</div>'
-            f'<div class="pb-sub">Cuota justa estimada: {1/pk_prob:.2f} · {liga_sel}</div></div>'
+            f'<div class="pick-banner"><div><div class="pb-kicker">PICK MÁS SÓLIDO · MODELO DIXON-COLES</div>'
+            f'<div class="pb-title">🔥 {pk_nom}</div><div class="pb-sub">Cuota justa estimada: {1/pk_prob:.2f} · {liga_sel}</div></div>'
             f'<div class="pb-pct">{pk_prob*100:.1f}%</div></div>',
             unsafe_allow_html=True,
         )
@@ -590,16 +652,12 @@ with tab1:
         col_izq, col_der = st.columns([1.05, 1.15])
         with col_izq:
             st.markdown('<div class="espn-sec">Mercados y Cuotas Justas</div>', unsafe_allow_html=True)
-            rows_html = ""
-            for nom, pr, col_b in mercados:
-                cuota = f"{1/pr:.2f}" if pr > 0 else "-"
-                rows_html += (
-                    f'<div class="mkt-row">'
-                    f'<div class="mkt-name">{nom}</div>'
-                    f'<div class="mkt-bar-bg"><div class="mkt-bar-fill" style="width:{pr*100:.1f}%;background:{col_b};"></div></div>'
-                    f'<div class="mkt-pct">{pr*100:.1f}%</div>'
-                    f'<div class="mkt-odd">@{cuota}</div></div>'
-                )
+            rows_html = "".join(
+                f'<div class="mkt-row"><div class="mkt-name">{nom}</div>'
+                f'<div class="mkt-bar-bg"><div class="mkt-bar-fill" style="width:{pr*100:.1f}%;background:{col_b};"></div></div>'
+                f'<div class="mkt-pct">{pr*100:.1f}%</div><div class="mkt-odd">@{1/pr:.2f}</div></div>'
+                for nom, pr, col_b in mercados
+            )
             st.markdown(f'<div class="espn-card">{rows_html}</div>', unsafe_allow_html=True)
 
             st.markdown('<div class="espn-sec">Calculadora Rápida de Valor</div>', unsafe_allow_html=True)
@@ -614,10 +672,10 @@ with tab1:
 
         with col_der:
             st.markdown('<div class="espn-sec">Top 5 Marcadores Exactos</div>', unsafe_allow_html=True)
-            tiles = ""
-            for idx, (sc, pr, _) in enumerate(top5_marcs):
-                cls = "sc-tile top1" if idx == 0 else "sc-tile"
-                tiles += f'<div class="{cls}"><div class="sc-val">{sc}</div><div class="sc-pct">{pr*100:.1f}%</div><div class="sc-odd">@{1/pr:.2f}</div></div>'
+            tiles = "".join(
+                f'<div class="{"sc-tile top1" if idx==0 else "sc-tile"}"><div class="sc-val">{sc}</div><div class="sc-pct">{pr*100:.1f}%</div><div class="sc-odd">@{1/pr:.2f}</div></div>'
+                for idx, (sc, pr, _) in enumerate(top5_marcs)
+            )
             st.markdown(f'<div class="sc-grid">{tiles}</div>', unsafe_allow_html=True)
 
             st.markdown('<div class="espn-sec">Córners y Tarjetas Amarillas</div>', unsafe_allow_html=True)
@@ -644,8 +702,7 @@ with tab1:
                 bgs, pts, n_p, mgf, mga, marc, bts = forma_equipo(historico.get(liga_sel, []), eq_n)
                 pills = "".join(f'<span class="badge-{r}">{txt}</span>' for r, txt in bgs)
                 st.markdown(
-                    f'<div class="espn-card">'
-                    f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">'
+                    f'<div class="espn-card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">'
                     f'<b style="font-size:15px;">{eq_n}</b>'
                     f'<span style="background:#252b3b;color:#38bdf8;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:800;">{pts} PTS</span></div>'
                     f'{pills}<div style="color:#94a3b8;font-size:12px;margin-top:10px;">Marcó en {marc}/{n_p} · Media {mgf:.1f} a favor ({mga:.1f} en contra) · Ambos marcan {bts}/{n_p}</div>'
@@ -705,9 +762,6 @@ with tab1:
             elif edge_v >= 0: st.info(f"Valor leve: +{edge_v*100:.1f}% (Cuota justa: {1/pr_v:.2f})")
             else: st.error(f"Sin valor ahora: {edge_v*100:.1f}% (Cuota justa: {1/pr_v:.2f})")
 
-# ==========================================
-# TAB 2: TOP 10 DEL DÍA
-# ==========================================
 with tab2:
     st.markdown('<div class="espn-sec">Top 10 Más Sólidos (Alta Probabilidad)</div>', unsafe_allow_html=True)
     if not df_sol.empty: st.dataframe(df_sol, hide_index=True, use_container_width=True)
@@ -721,9 +775,6 @@ with tab2:
     if not df_val.empty: st.dataframe(df_val, hide_index=True, use_container_width=True)
     else: st.info("No hay Value Bets con cuotas Bet365 publicados para esta ventana.")
 
-# ==========================================
-# TAB 3: PRÓXIMA FECHA CON ESCUDOS (ESPN)
-# ==========================================
 with tab3:
     hoy_cl = hoy_chile_str()
     df_prox_hoy = df_prox[df_prox["Fecha"] >= hoy_cl].copy() if not df_prox.empty else pd.DataFrame()
@@ -754,7 +805,7 @@ with tab3:
             cards_html = ""
             for _, row in vista.iterrows():
                 lg = row["Liga"]
-                _, badge_liga = obtener_info_liga_tsdb(lg)
+                badge_liga = obtener_logo_liga(lg)
                 el_url = obtener_escudo_url(lg, row["Local"])
                 ev_url = obtener_escudo_url(lg, row["Visita"])
 
@@ -763,10 +814,7 @@ with tab3:
 
                 cards_html += (
                     f'<div class="fx-card">'
-                    f'<div class="fx-top">'
-                    f'<span class="fx-league">{logo_lg_html}<span>{lg}</span></span>'
-                    f'<span>{row["Fecha"]}{hora_s}</span>'
-                    f'</div>'
+                    f'<div class="fx-top"><span class="fx-league">{logo_lg_html}<span>{lg}</span></span><span>{row["Fecha"]}{hora_s}</span></div>'
                     f'<div class="fx-main">'
                     f'<div class="fx-matchup">'
                     f'<span class="fx-team">{escudo_html(el_url, row["Local"], "#2563eb", 28)}<span>{row["Local"]}</span></span>'
@@ -785,9 +833,6 @@ with tab3:
     else:
         st.info(f"No hay partidos programados desde hoy ({hoy_cl}). Apenas se publique la próxima fecha aparecerán aquí solos.")
 
-# ==========================================
-# TAB 4: TRACK RECORD / ROI
-# ==========================================
 with tab4:
     st.markdown('<div class="espn-sec">Track Record Público & ROI</div>', unsafe_allow_html=True)
     if df_roi_global.empty:
@@ -856,9 +901,6 @@ with tab4:
         if lig_f != "Todas": vista_h = vista_h[vista_h["Liga"] == lig_f]
         st.dataframe(vista_h.sort_values("Fecha", ascending=False), hide_index=True, use_container_width=True)
 
-# ==========================================
-# BANNER INFERIOR DE TELEGRAM
-# ==========================================
 st.markdown(
     f'<div class="footer-cta">'
     f'<div><div style="font-size:15px;font-weight:900;color:#ffffff;">¿Quieres los 3 mejores picks automáticos cada noche a las 21:00?</div>'
