@@ -54,7 +54,6 @@ ALIAS_ESCUDOS = {
     "Bragantino": "Red Bull Bragantino", "Vasco": "Vasco da Gama", "Vitoria": "EC Vitoria",
 }
 
-# Código ESPN + datos de respaldo TheSportsDB para las 24 ligas
 MAPA_LIGAS_FUENTES = {
     "Premier League":                  ("eng.1",             "England",       ["english premier league"]),
     "Championship":                    ("eng.2",             "England",       ["english league championship"]),
@@ -133,7 +132,7 @@ st.markdown("""
 .espn-card { background: #141821; border: 1px solid #252b3b; border-radius: 14px; padding: 16px 18px; margin-bottom: 14px; }
 .espn-sec {
   color: #f8fafc; font-size: 12px; font-weight: 900; letter-spacing: 1.3px;
-  text-transform: uppercase; border-left: 4px solid #e50914; padding-left: 9px; margin: 10px 0 10px;
+  text-transform: uppercase; border-left: 4px solid #e50914; padding-left: 9px; margin: 14px 0 10px;
 }
 
 .hero-board {
@@ -190,6 +189,7 @@ st.markdown("""
 .badge-d { background:#64748b; color:#fff; padding:4px 10px; border-radius:6px; font-weight:800; font-size:12px; display:inline-block; margin-right:5px; }
 .badge-l { background:#dc2626; color:#fff; padding:4px 10px; border-radius:6px; font-weight:800; font-size:12px; display:inline-block; margin-right:5px; }
 
+/* Tarjetas Broadcast con Escudos (Top 10 y Próxima Fecha) */
 .fx-card { background: #141821; border: 1px solid #252b3b; border-radius: 12px; padding: 12px 16px; margin-bottom: 10px; }
 .fx-top {
   display: flex; justify-content: space-between; align-items: center;
@@ -198,13 +198,15 @@ st.markdown("""
 }
 .fx-league { display: inline-flex; align-items: center; gap: 7px; color: #f8fafc; font-weight: 800; }
 .fx-league img { width: 22px; height: 22px; object-fit: contain; }
+.fx-rank { background: #e50914; color: #fff; font-size: 10.5px; font-weight: 900; padding: 2px 7px; border-radius: 6px; margin-right: 4px; }
 .fx-main { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
-.fx-matchup { display: flex; align-items: center; gap: 10px; flex: 1.4; min-width: 260px; flex-wrap: wrap; }
+.fx-matchup { display: flex; align-items: center; gap: 10px; flex: 1.3; min-width: 250px; flex-wrap: wrap; }
 .fx-team { display: inline-flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 900; color: #ffffff; }
 .fx-team img { width: 28px; height: 28px; object-fit: contain; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.4)); }
 .fx-vs { font-size: 11px; font-weight: 900; color: #e50914; background: #1f2636; padding: 2px 7px; border-radius: 6px; }
 .fx-metrics { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: #cbd5e1; font-weight: 700; }
-.fx-pill { background: #1c2230; border: 1px solid #2b3347; padding: 4px 10px; border-radius: 8px; white-space: nowrap; }
+.fx-pill { background: #1c2230; border: 1px solid #2b3347; padding: 5px 11px; border-radius: 8px; white-space: nowrap; }
+.fx-pick-ok { background: #064e3b; border: 1px solid #10b981; color: #ecfdf5; padding: 5px 12px; border-radius: 8px; font-weight: 900; white-space: nowrap; }
 
 table.heatmap { width:100%; border-collapse:collapse; text-align:center; font-size:13px; }
 table.heatmap th { background:#1c2230; color:#e50914; padding:6px; border:1px solid #252b3b; font-weight:900; }
@@ -231,6 +233,25 @@ def normalizar(texto):
     s = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode("ascii")
     s = s.lower().replace("-", " ").replace(".", " ").replace("'", "")
     return re.sub(r"\s+", " ", s).strip()
+
+
+def limpio_str(v):
+    return "" if pd.isna(v) else str(v).strip()
+
+
+def fmt_pct(v):
+    try:
+        x = float(v)
+        return f"{x*100:.1f}%" if x <= 1.0 else f"{x:.1f}%"
+    except Exception:
+        return limpio_str(v)
+
+
+def fmt_num(v):
+    try:
+        return f"{float(v):.2f}"
+    except Exception:
+        return limpio_str(v)
 
 
 def logo_b64():
@@ -329,9 +350,6 @@ def cargar_historial_roi(mtime_hist):
     return df
 
 
-# ==========================================
-# MOTOR DOBLE DE ESCUDOS (FUENTE 1: ESPN + FUENTE 2: THESPORTSDB)
-# ==========================================
 @st.cache_data(ttl=86400)
 def cargar_liga_espn(espn_code):
     if not espn_code:
@@ -403,25 +421,21 @@ def cargar_escudos_tsdb_por_id(id_league):
 
 @st.cache_data(ttl=86400)
 def obtener_logo_liga(liga):
-    info = MAPA_LIGAS_TSDB = MAPA_LIGAS_FUENTES.get(liga)
+    info = MAPA_LIGAS_FUENTES.get(liga)
     if not info:
         return None
     espn_code, country, keywords = info
-
-    # Fuente 1: ESPN
     logo_espn, _ = cargar_liga_espn(espn_code)
     if logo_espn:
         return logo_espn
 
-    # Fuente 2: TheSportsDB
     ligas_c = cargar_ligas_pais_tsdb(country)
     for kw in keywords:
         for item in ligas_c:
             nom = normalizar(item.get("strLeague", ""))
             alt = normalizar(item.get("strLeagueAlternate", ""))
-            if kw in nom or kw in alt:
-                if item.get("strBadge"):
-                    return item["strBadge"]
+            if (kw in nom or kw in alt) and item.get("strBadge"):
+                return item["strBadge"]
     return None
 
 
@@ -432,7 +446,6 @@ def buscar_en_mapa(mapa, equipo):
     for cand in [normalizar(equipo), normalizar(alias)]:
         if cand in mapa:
             return mapa[cand]
-    # Coincidencia aproximada dentro de los equipos de esa misma liga
     claves = list(mapa.keys())
     for cand in [normalizar(alias), normalizar(equipo)]:
         similares = difflib.get_close_matches(cand, claves, n=1, cutoff=0.76)
@@ -444,8 +457,6 @@ def buscar_en_mapa(mapa, equipo):
 @st.cache_data(ttl=86400)
 def obtener_escudo_url(liga, equipo):
     info = MAPA_LIGAS_FUENTES.get(liga)
-
-    # 1) Fuente 1: ESPN (rápido, completo, en lote por liga)
     if info:
         espn_code, country, keywords = info
         _, mapa_espn = cargar_liga_espn(espn_code)
@@ -453,18 +464,15 @@ def obtener_escudo_url(liga, equipo):
         if url:
             return url
 
-        # 2) Fuente 2A: TheSportsDB en lote por liga
         ligas_c = cargar_ligas_pais_tsdb(country)
         for kw in keywords:
             for item in ligas_c:
-                nom = normalizar(item.get("strLeague", ""))
-                if kw in nom:
+                if kw in normalizar(item.get("strLeague", "")):
                     mapa_tsdb = cargar_escudos_tsdb_por_id(item.get("idLeague"))
                     url2 = buscar_en_mapa(mapa_tsdb, equipo)
                     if url2:
                         return url2
 
-    # 3) Fuente 2B: Búsqueda individual en TheSportsDB
     busq = "Everton de Vina del Mar" if ("Chile" in liga and equipo == "Everton") else ALIAS_ESCUDOS.get(equipo, equipo)
     for intento in [busq, busq.replace("-", " ")]:
         try:
@@ -489,6 +497,29 @@ def escudo_html(url, nombre, color="#2563eb", size=72):
         f'<div style="width:{size}px;height:{size}px;border-radius:50%;background:{color};'
         f'border:2px solid #fff;display:inline-flex;align-items:center;justify-content:center;'
         f'font-weight:900;font-size:{fs}px;color:#fff;flex-shrink:0;">{sig}</div>'
+    )
+
+
+def render_tarjeta_partido(rank_num, liga, fecha, hora, local, visita, extra_pills_html):
+    badge_liga = obtener_logo_liga(liga)
+    el_url = obtener_escudo_url(liga, local)
+    ev_url = obtener_escudo_url(liga, visita)
+    logo_lg_html = f'<img src="{badge_liga}" alt="{liga}">' if badge_liga else '<span>⚽</span>'
+    rank_badge = f'<span class="fx-rank">#{rank_num}</span>' if rank_num is not None else ""
+    hora_s = f" · {hora}" if hora else ""
+
+    return (
+        f'<div class="fx-card">'
+        f'<div class="fx-top"><span class="fx-league">{rank_badge}{logo_lg_html}<span>{liga}</span></span>'
+        f'<span>{fecha}{hora_s}</span></div>'
+        f'<div class="fx-main">'
+        f'<div class="fx-matchup">'
+        f'<span class="fx-team">{escudo_html(el_url, local, "#2563eb", 28)}<span>{local}</span></span>'
+        f'<span class="fx-vs">VS</span>'
+        f'<span class="fx-team"><span>{visita}</span>{escudo_html(ev_url, visita, "#e50914", 28)}</span>'
+        f'</div>'
+        f'<div class="fx-metrics">{extra_pills_html}</div>'
+        f'</div></div>'
     )
 
 
@@ -762,19 +793,78 @@ with tab1:
             elif edge_v >= 0: st.info(f"Valor leve: +{edge_v*100:.1f}% (Cuota justa: {1/pr_v:.2f})")
             else: st.error(f"Sin valor ahora: {edge_v*100:.1f}% (Cuota justa: {1/pr_v:.2f})")
 
+# ==========================================
+# TAB 2: TOP 10 DEL DÍA CON ESCUDOS (ESPN)
+# ==========================================
 with tab2:
-    st.markdown('<div class="espn-sec">Top 10 Más Sólidos (Alta Probabilidad)</div>', unsafe_allow_html=True)
-    if not df_sol.empty: st.dataframe(df_sol, hide_index=True, use_container_width=True)
-    else: st.info("Aún no hay Top 10 generado.")
+    st.markdown('<div class="espn-sec">🔥 Top 10 Más Sólidos (Alta Probabilidad)</div>', unsafe_allow_html=True)
+    if not df_sol.empty:
+        sol_html = ""
+        for idx, row in df_sol.iterrows():
+            lg = limpio_str(row.get("Liga"))
+            loc = limpio_str(row.get("Local"))
+            vis = limpio_str(row.get("Visita"))
+            if not (lg and loc and vis):
+                continue
+            rank_n = int(row["#"]) if pd.notna(row.get("#")) else (idx + 1)
+            nota_s = limpio_str(row.get("Nota"))
+            alerta = f'<span class="fx-pill" style="color:#fbbf24;">⚠️ {nota_s}</span>' if nota_s else ""
+            pills = (
+                f'<span class="fx-pick-ok">✅ {limpio_str(row.get("Pick Recomendado"))} · {fmt_pct(row.get("Probabilidad"))}</span>'
+                f'<span class="fx-pill">C. Justa: <b style="color:#38bdf8;">@{fmt_num(row.get("Cuota Justa"))}</b></span>'
+                f'<span class="fx-pill">xG: <b>{limpio_str(row.get("xG (L-V)"))}</b></span>'
+                f'<span class="fx-pill">Top: <b>{limpio_str(row.get("Marcador Top"))}</b></span>'
+                f'{alerta}'
+            )
+            sol_html += render_tarjeta_partido(rank_n, lg, limpio_str(row.get("Fecha"))[:10], limpio_str(row.get("Hora")), loc, vis, pills)
+        st.markdown(sol_html, unsafe_allow_html=True)
+    else:
+        st.info("Aún no hay Top 10 generado para los próximos días.")
 
-    st.markdown('<div class="espn-sec">Top 5 Córners y Tarjetas Amarillas</div>', unsafe_allow_html=True)
-    if not df_cy.empty: st.dataframe(df_cy, hide_index=True, use_container_width=True)
-    else: st.info("Se generará en la próxima actualización automática.")
+    st.markdown('<div class="espn-sec">🚩🟨 Top 5 Córners y Tarjetas Amarillas</div>', unsafe_allow_html=True)
+    if not df_cy.empty:
+        cy_cards = ""
+        for idx, row in df_cy.iterrows():
+            lg = limpio_str(row.get("Liga"))
+            loc = limpio_str(row.get("Local"))
+            vis = limpio_str(row.get("Visita"))
+            if not (lg and loc and vis):
+                continue
+            rank_n = int(row["#"]) if pd.notna(row.get("#")) else (idx + 1)
+            pills = (
+                f'<span class="fx-pick-ok">📌 {limpio_str(row.get("Mercado"))} · {fmt_pct(row.get("Probabilidad"))}</span>'
+                f'<span class="fx-pill">Esperado: <b style="color:#fbbf24;">{limpio_str(row.get("Esperado"))}</b></span>'
+                f'<span class="fx-pill">C. Justa: <b style="color:#38bdf8;">@{fmt_num(row.get("Cuota Justa"))}</b></span>'
+            )
+            cy_cards += render_tarjeta_partido(rank_n, lg, limpio_str(row.get("Fecha"))[:10], "", loc, vis, pills)
+        st.markdown(cy_cards, unsafe_allow_html=True)
+    else:
+        st.info("Se generará en la próxima actualización automática.")
 
-    st.markdown('<div class="espn-sec">Top Value Bets vs Bet365</div>', unsafe_allow_html=True)
-    if not df_val.empty: st.dataframe(df_val, hide_index=True, use_container_width=True)
-    else: st.info("No hay Value Bets con cuotas Bet365 publicados para esta ventana.")
+    st.markdown('<div class="espn-sec">💎 Top Value Bets vs Bet365</div>', unsafe_allow_html=True)
+    if not df_val.empty:
+        val_cards = ""
+        for idx, row in df_val.iterrows():
+            lg = limpio_str(row.get("Liga"))
+            loc = limpio_str(row.get("Local"))
+            vis = limpio_str(row.get("Visita"))
+            if not (lg and loc and vis):
+                continue
+            rank_n = int(row["#"]) if pd.notna(row.get("#")) else (idx + 1)
+            pills = (
+                f'<span class="fx-pick-ok">💰 {limpio_str(row.get("Pick de Valor"))} · +{fmt_pct(row.get("Valor (Edge)"))}</span>'
+                f'<span class="fx-pill">B365: <b style="color:#fbbf24;">@{fmt_num(row.get("Cuota B365"))}</b></span>'
+                f'<span class="fx-pill">Justa: <b style="color:#38bdf8;">@{fmt_num(row.get("Cuota Justa"))}</b></span>'
+                f'<span class="fx-pill">Prob: <b>{fmt_pct(row.get("Prob. Modelo"))}</b></span>'
+            )
+            val_cards += render_tarjeta_partido(rank_n, lg, limpio_str(row.get("Fecha"))[:10], limpio_str(row.get("Hora")), loc, vis, pills)
+        st.markdown(val_cards, unsafe_allow_html=True)
+    else:
+        st.info("No hay Value Bets con cuotas Bet365 publicados para esta ventana.")
 
+# ==========================================
+# TAB 3: PRÓXIMA FECHA CON ESCUDOS (ESPN)
+# ==========================================
 with tab3:
     hoy_cl = hoy_chile_str()
     df_prox_hoy = df_prox[df_prox["Fecha"] >= hoy_cl].copy() if not df_prox.empty else pd.DataFrame()
@@ -789,10 +879,8 @@ with tab3:
             f_fecha = st.selectbox("Filtrar por Fecha", fechas_p)
 
         vista = df_prox_hoy.copy()
-        if f_liga != "Todas":
-            vista = vista[vista["Liga"] == f_liga]
-        if f_fecha != "Todas":
-            vista = vista[vista["Fecha"] == f_fecha]
+        if f_liga != "Todas": vista = vista[vista["Liga"] == f_liga]
+        if f_fecha != "Todas": vista = vista[vista["Fecha"] == f_fecha]
 
         if vista.empty:
             st.info("No hay partidos con ese filtro.")
@@ -804,35 +892,21 @@ with tab3:
 
             cards_html = ""
             for _, row in vista.iterrows():
-                lg = row["Liga"]
-                badge_liga = obtener_logo_liga(lg)
-                el_url = obtener_escudo_url(lg, row["Local"])
-                ev_url = obtener_escudo_url(lg, row["Visita"])
-
-                logo_lg_html = f'<img src="{badge_liga}" alt="{lg}">' if badge_liga else '<span>⚽</span>'
-                hora_s = f" · {row['Hora']}" if row["Hora"] else ""
-
-                cards_html += (
-                    f'<div class="fx-card">'
-                    f'<div class="fx-top"><span class="fx-league">{logo_lg_html}<span>{lg}</span></span><span>{row["Fecha"]}{hora_s}</span></div>'
-                    f'<div class="fx-main">'
-                    f'<div class="fx-matchup">'
-                    f'<span class="fx-team">{escudo_html(el_url, row["Local"], "#2563eb", 28)}<span>{row["Local"]}</span></span>'
-                    f'<span class="fx-vs">VS</span>'
-                    f'<span class="fx-team"><span>{row["Visita"]}</span>{escudo_html(ev_url, row["Visita"], "#e50914", 28)}</span>'
-                    f'</div>'
-                    f'<div class="fx-metrics">'
+                pills = (
                     f'<span class="fx-pill">xG <b style="color:#38bdf8;">{row["xG L"]:.2f}-{row["xG V"]:.2f}</b></span>'
                     f'<span class="fx-pill">1X2: <b>{row["Prob 1"]}</b> / {row["Prob X"]} / <b>{row["Prob 2"]}</b></span>'
                     f'<span class="fx-pill">+2.5: <b style="color:#34d399;">{row["Over 2.5"]}</b></span>'
                     f'<span class="fx-pill">BTTS: <b style="color:#fbbf24;">{row["BTTS"]}</b></span>'
                     f'<span class="fx-pill">Top: <b>{row["Marcador Top"]}</b></span>'
-                    f'</div></div></div>'
                 )
+                cards_html += render_tarjeta_partido(None, row["Liga"], row["Fecha"], row["Hora"], row["Local"], row["Visita"], pills)
             st.markdown(cards_html, unsafe_allow_html=True)
     else:
         st.info(f"No hay partidos programados desde hoy ({hoy_cl}). Apenas se publique la próxima fecha aparecerán aquí solos.")
 
+# ==========================================
+# TAB 4: TRACK RECORD / ROI
+# ==========================================
 with tab4:
     st.markdown('<div class="espn-sec">Track Record Público & ROI</div>', unsafe_allow_html=True)
     if df_roi_global.empty:

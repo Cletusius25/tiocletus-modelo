@@ -1,5 +1,6 @@
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import numpy as np
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment
@@ -9,8 +10,17 @@ from scipy.stats import poisson
 ARCHIVO_MODELO = "Modelo_Dixon_Coles_12_Ligas.xlsx"
 ARCHIVO_SALIDA_XLSX = "Top_10_Picks.xlsx"
 ARCHIVO_SALIDA_TXT = "ultimo_top10.txt"
+LINK_WEB = "https://tiocletus-futbol.streamlit.app/"
 DIAS_ADELANTE = 7
 MIN_PARTIDOS_TEMP = 8
+
+
+def hoy_chile_dt():
+    try:
+        tz = ZoneInfo("America/Santiago")
+    except Exception:
+        tz = timezone(timedelta(hours=-3))
+    return datetime.now(tz)
 
 
 def cargar_datos_modelo():
@@ -97,7 +107,7 @@ def evaluar_partido(params_liga, local, visita, max_goles=8):
         ])
     if pl["y_base"] is not None and pv["y_base"] is not None:
         yt = float(np.exp(pl["y_base"] + pl["y_alpha"] - pv["y_beta"] + pl["y_gamma"]) +
-                   np.exp(pl["y_base"] + pv["y_alpha"] - pv["y_beta"]))
+                   np.exp(pl["y_base"] + pv["y_alpha"] - pl["y_beta"]))
         cy_opciones.extend([
             ("Más de 3.5 Amarillas", float(1 - poisson.cdf(3, yt)), yt),
             ("Más de 4.5 Amarillas", float(1 - poisson.cdf(4, yt)), yt),
@@ -111,8 +121,9 @@ def evaluar_partido(params_liga, local, visita, max_goles=8):
 
 
 def filtrar_ventana_fechas(proximos):
-    hoy = datetime.now().strftime("%Y-%m-%d")
-    limite = (datetime.now() + timedelta(days=DIAS_ADELANTE)).strftime("%Y-%m-%d")
+    ahora_cl = hoy_chile_dt().date()
+    hoy = ahora_cl.strftime("%Y-%m-%d")
+    limite = (ahora_cl + timedelta(days=DIAS_ADELANTE)).strftime("%Y-%m-%d")
     v = [p for p in proximos if hoy <= p["fecha"] <= limite]
     if v: return v, f"Próximos {DIAS_ADELANTE} días ({hoy} a {limite})"
     f = [p for p in proximos if p["fecha"] >= hoy]
@@ -165,7 +176,7 @@ def construir_rankings(parametros, conteo_partidos, proximos):
 
 def guardar_excel_top10(top_sol, top_val, top_cy, nota_ventana):
     wb = openpyxl.Workbook()
-    ahora = datetime.now().strftime("%Y-%m-%d %H:%M")
+    ahora = hoy_chile_dt().strftime("%Y-%m-%d %H:%M")
 
     def prep_sheet(ws, titulo, hdr, color_bg):
         ws["A1"] = titulo
@@ -220,6 +231,7 @@ def generar_texto_resumen(top_sol, top_val, top_cy, nota_ventana):
         for i, it in enumerate(top_val, 1):
             lineas.append(f"{i}. *{it['local']} vs {it['visita']}* ({it['fecha']})\n   💰 {it['pick']} @ *{it['cuota_b365']:.2f}* (Justa: {it['cuota_justa']:.2f} | Valor: *+{it['edge']*100:.1f}%*)")
 
+    lineas.append(f"\n💻 Simulador y Track Record ROI en vivo:\n{LINK_WEB}")
     texto = "\n".join(lineas)
     with open(ARCHIVO_SALIDA_TXT, "w", encoding="utf-8") as f:
         f.write(texto)
