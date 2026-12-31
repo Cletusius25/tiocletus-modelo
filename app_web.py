@@ -1,15 +1,8 @@
 import os
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
-
-def hoy_chile_str():
-    try:
-        tz = ZoneInfo("America/Santiago")
-    except Exception:
-        tz = timezone(timedelta(hours=-3))
-    return datetime.now(tz).date().strftime("%Y-%m-%d")
 import re
 import base64
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import requests
 import numpy as np
 import pandas as pd
@@ -41,6 +34,34 @@ ALIAS_ESCUDOS = {
     "PSV Eindhoven": "PSV", "AZ Alkmaar": "AZ",
     "Colo Colo": "Colo-Colo", "U. De Chile": "Universidad de Chile",
     "U. Catolica": "Universidad Catolica",
+    "Coventry": "Coventry City", "Bournemouth": "AFC Bournemouth",
+}
+
+MAPA_LIGAS_TSDB = {
+    "Premier League":                  ("England",      ["english premier league"]),
+    "Championship":                    ("England",      ["english league championship"]),
+    "La Liga":                         ("Spain",        ["spanish la liga"]),
+    "La Liga 2 (Espana)":              ("Spain",        ["spanish la liga 2", "la liga 2", "segunda"]),
+    "Serie A":                         ("Italy",        ["italian serie a"]),
+    "Bundesliga":                      ("Germany",      ["german bundesliga"]),
+    "Ligue 1":                         ("France",       ["french ligue 1"]),
+    "Eredivisie (Holanda)":            ("Netherlands",  ["dutch eredivisie", "eredivisie"]),
+    "Eerste Divisie (Holanda 2)":      ("Netherlands",  ["eerste divisie"]),
+    "Pro League (Belgica)":            ("Belgium",      ["belgian pro league", "pro league", "first division a"]),
+    "Liga Portugal":                   ("Portugal",     ["portuguese primeira liga", "primeira liga"]),
+    "Super Lig (Turquia)":             ("Turkey",       ["turkish super lig", "super lig"]),
+    "Premiership (Escocia)":           ("Scotland",     ["scottish premier", "premiership"]),
+    "Championship (Escocia 2)":        ("Scotland",     ["scottish championship"]),
+    "Super League (Grecia)":           ("Greece",       ["greek superleague", "super league"]),
+    "Liga de Primera (Chile)":         ("Chile",        ["chilean primera", "primera"]),
+    "Saudi Pro League (Arabia)":       ("Saudi Arabia", ["pro league", "saudi"]),
+    "Saudi First Division (Arabia 2)": ("Saudi Arabia", ["first division", "division 1"]),
+    "Qatar Stars League":              ("Qatar",        ["stars league", "qatar"]),
+    "Liga MX (Mexico)":                ("Mexico",       ["mexican primera", "liga mx"]),
+    "MLS (USA)":                       ("United States",["american major league soccer", "major league soccer", "mls"]),
+    "Serie A (Brasil)":                ("Brazil",       ["brazilian serie a", "serie a"]),
+    "Serie B (Brasil)":                ("Brazil",       ["brazilian serie b", "serie b"]),
+    "Paulista A1 (Brasil)":            ("Brazil",       ["paulista"]),
 }
 
 SVG_TELEGRAM = (
@@ -50,13 +71,11 @@ SVG_TELEGRAM = (
     '1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z"/></svg>'
 )
 
-# CSS ESPN DARK BROADCAST
 st.markdown("""
 <style>
 .stApp { background-color: #0b0d12; color: #f8fafc; }
 .block-container { padding-top: 1.2rem !important; padding-bottom: 2rem !important; max-width: 1220px; }
 
-/* Tabs estilo barra ESPN */
 .stTabs [data-baseweb="tab-list"] { gap: 6px; border-bottom: 2px solid #252b3b; padding-bottom: 0; }
 .stTabs [data-baseweb="tab"] {
   background: transparent; color: #94a3b8; font-weight: 800; font-size: 13.5px;
@@ -67,7 +86,6 @@ st.markdown("""
   border-bottom: 3px solid #e50914 !important;
 }
 
-/* Cabecera Broadcast */
 .topbar {
   background: linear-gradient(90deg, #141821 0%, #1a1014 60%, #141821 100%);
   border: 1px solid #252b3b; border-top: 3px solid #e50914;
@@ -94,18 +112,12 @@ st.markdown("""
 }
 .tg-btn:hover { background: #1a8bc1; color: #ffffff !important; }
 
-/* Tarjetas */
-.espn-card {
-  background: #141821; border: 1px solid #252b3b; border-radius: 14px;
-  padding: 16px 18px; margin-bottom: 14px;
-}
+.espn-card { background: #141821; border: 1px solid #252b3b; border-radius: 14px; padding: 16px 18px; margin-bottom: 14px; }
 .espn-sec {
   color: #f8fafc; font-size: 12px; font-weight: 900; letter-spacing: 1.3px;
-  text-transform: uppercase; border-left: 4px solid #e50914;
-  padding-left: 9px; margin: 10px 0 10px;
+  text-transform: uppercase; border-left: 4px solid #e50914; padding-left: 9px; margin: 10px 0 10px;
 }
 
-/* Hero Scoreboard simétrico */
 .hero-board {
   background: linear-gradient(135deg, #141821 0%, #1c2230 50%, #141821 100%);
   border: 1px solid #252b3b; border-radius: 16px; padding: 20px 22px 16px; margin: 8px 0 14px;
@@ -123,7 +135,6 @@ st.markdown("""
 .prob-bar-labels { display: flex; justify-content: space-between; font-size: 13px; font-weight: 800; margin-bottom: 6px; }
 .prob-bar { display: flex; height: 10px; border-radius: 999px; overflow: hidden; gap: 2px; }
 
-/* Banner Pick Destacado */
 .pick-banner {
   background: linear-gradient(90deg, #064e3b 0%, #065f46 70%, #047857 100%);
   border: 1px solid #10b981; border-left: 6px solid #34d399;
@@ -135,7 +146,6 @@ st.markdown("""
 .pb-sub { font-size: 12px; color: #d1fae5; font-weight: 600; }
 .pb-pct { font-size: 38px; font-weight: 900; color: #34d399; line-height: 1; }
 
-/* Filas de Mercados */
 .mkt-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #1f2636; gap: 10px; }
 .mkt-row:last-child { border-bottom: none; }
 .mkt-name { font-size: 13px; font-weight: 700; color: #e2e8f0; min-width: 145px; }
@@ -144,7 +154,6 @@ st.markdown("""
 .mkt-pct { font-size: 13px; font-weight: 900; color: #ffffff; min-width: 48px; text-align: right; }
 .mkt-odd { font-size: 12px; font-weight: 700; color: #38bdf8; min-width: 42px; text-align: right; }
 
-/* Marcadores Top 5 */
 .sc-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 14px; }
 .sc-tile { background: #141821; border: 1px solid #252b3b; border-radius: 12px; padding: 10px 6px; text-align: center; }
 .sc-tile.top1 { border-color: #10b981; background: #0f241f; }
@@ -152,27 +161,48 @@ st.markdown("""
 .sc-pct { font-size: 12px; font-weight: 800; color: #34d399; margin-top: 2px; }
 .sc-odd { font-size: 10.5px; color: #94a3b8; }
 
-/* Barras de Córners y Amarillas */
 .stat-line { margin-bottom: 9px; }
 .stat-line:last-child { margin-bottom: 0; }
 .sl-top { display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; margin-bottom: 3px; }
 
-/* KPI ROI */
 .kpi-card { background: #141821; border: 1px solid #252b3b; border-top: 3px solid #e50914; border-radius: 14px; padding: 15px 16px; text-align: center; }
 .kpi-lbl { color: #94a3b8; font-size: 10.5px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; }
 .kpi-val { font-size: 28px; font-weight: 900; margin-top: 4px; }
 
-/* Forma reciente */
 .badge-w { background:#059669; color:#fff; padding:4px 10px; border-radius:6px; font-weight:800; font-size:12px; display:inline-block; margin-right:5px; }
 .badge-d { background:#64748b; color:#fff; padding:4px 10px; border-radius:6px; font-weight:800; font-size:12px; display:inline-block; margin-right:5px; }
 .badge-l { background:#dc2626; color:#fff; padding:4px 10px; border-radius:6px; font-weight:800; font-size:12px; display:inline-block; margin-right:5px; }
 
-/* Heatmap */
+/* Tarjetas de Próxima Fecha con Escudos */
+.fx-card {
+  background: #141821; border: 1px solid #252b3b; border-radius: 12px;
+  padding: 12px 16px; margin-bottom: 10px;
+}
+.fx-top {
+  display: flex; justify-content: space-between; align-items: center;
+  border-bottom: 1px solid #1f2636; padding-bottom: 8px; margin-bottom: 10px;
+  font-size: 11.5px; color: #94a3b8; font-weight: 700;
+}
+.fx-league { display: inline-flex; align-items: center; gap: 7px; color: #f8fafc; font-weight: 800; }
+.fx-league img { width: 20px; height: 20px; object-fit: contain; }
+.fx-main {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+}
+.fx-matchup {
+  display: flex; align-items: center; gap: 10px; flex: 1.4; min-width: 260px; flex-wrap: wrap;
+}
+.fx-team { display: inline-flex; align-items: center; gap: 7px; font-size: 14.5px; font-weight: 900; color: #ffffff; }
+.fx-team img { width: 28px; height: 28px; object-fit: contain; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.4)); }
+.fx-vs { font-size: 11px; font-weight: 900; color: #e50914; background: #1f2636; padding: 2px 7px; border-radius: 6px; }
+.fx-metrics {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #cbd5e1; font-weight: 700;
+}
+.fx-pill { background: #1c2230; border: 1px solid #2b3347; padding: 4px 10px; border-radius: 8px; white-space: nowrap; }
+
 table.heatmap { width:100%; border-collapse:collapse; text-align:center; font-size:13px; }
 table.heatmap th { background:#1c2230; color:#e50914; padding:6px; border:1px solid #252b3b; font-weight:900; }
 table.heatmap td { padding:6px; border:1px solid #252b3b; font-weight:700; color:#f8fafc; }
 
-/* Footer Telegram */
 .footer-cta {
   background: linear-gradient(90deg, #141821 0%, #0f2940 50%, #141821 100%);
   border: 1px solid #1e4b6e; border-radius: 14px; padding: 18px 22px; margin-top: 22px;
@@ -180,6 +210,14 @@ table.heatmap td { padding:6px; border:1px solid #252b3b; font-weight:700; color
 }
 </style>
 """, unsafe_allow_html=True)
+
+
+def hoy_chile_str():
+    try:
+        tz = ZoneInfo("America/Santiago")
+    except Exception:
+        tz = timezone(timedelta(hours=-3))
+    return datetime.now(tz).date().strftime("%Y-%m-%d")
 
 
 def logo_b64():
@@ -236,13 +274,13 @@ def cargar_datos(mtime_modelo, mtime_top10):
             proximos.append({
                 "Liga": liga, "Fecha": str(ws_f.cell(r, 2).value)[:10],
                 "Hora": str(ws_f.cell(r, 3).value or ""), "Local": loc, "Visita": vis,
-                "xG L": ws_f.cell(r, 6).value, "xG V": ws_f.cell(r, 7).value,
+                "xG L": float(ws_f.cell(r, 6).value), "xG V": float(ws_f.cell(r, 7).value),
                 "Prob 1": f"{float(ws_f.cell(r, 8).value)*100:.1f}%",
                 "Prob X": f"{float(ws_f.cell(r, 9).value)*100:.1f}%",
                 "Prob 2": f"{float(ws_f.cell(r, 10).value)*100:.1f}%",
                 "Over 2.5": f"{float(ws_f.cell(r, 14).value)*100:.1f}%",
                 "BTTS": f"{float(ws_f.cell(r, 16).value)*100:.1f}%",
-                "Marcador Top": ws_f.cell(r, 17).value,
+                "Marcador Top": str(ws_f.cell(r, 17).value or ""),
             })
 
     df_sol, df_val, df_cy = pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
@@ -256,7 +294,7 @@ def cargar_datos(mtime_modelo, mtime_top10):
 
 
 @st.cache_data(ttl=120)
-def cargar_historial_roi():
+def cargar_historial_roi(mtime_hist):
     if not os.path.exists(ARCHIVO_HISTORIAL):
         return pd.DataFrame()
     df = pd.read_csv(ARCHIVO_HISTORIAL)
@@ -279,7 +317,74 @@ def cargar_historial_roi():
 
 
 @st.cache_data(ttl=86400)
+def obtener_ligas_pais_tsdb(country):
+    try:
+        r = requests.get(
+            "https://www.thesportsdb.com/api/v1/json/123/search_all_leagues.php",
+            params={"c": country, "s": "Soccer"},
+            timeout=6,
+        )
+        return r.json().get("countrys") or r.json().get("countries") or []
+    except Exception:
+        return []
+
+
+@st.cache_data(ttl=86400)
+def obtener_info_liga_tsdb(liga):
+    info = MAPA_LIGAS_TSDB.get(liga)
+    if not info:
+        return None, None
+    country, keywords = info
+    ligas_c = obtener_ligas_pais_tsdb(country)
+    for kw in keywords:
+        for item in ligas_c:
+            nom = str(item.get("strLeague", "")).lower()
+            alt = str(item.get("strLeagueAlternate", "")).lower()
+            if kw in nom or kw in alt:
+                return item.get("idLeague"), item.get("strBadge")
+    return None, None
+
+
+@st.cache_data(ttl=86400)
+def obtener_escudos_por_liga_id(id_league):
+    if not id_league:
+        return {}
+    try:
+        r = requests.get(
+            "https://www.thesportsdb.com/api/v1/json/123/lookup_all_teams.php",
+            params={"id": id_league},
+            timeout=6,
+        )
+        teams = r.json().get("teams") or []
+        mapa = {}
+        for t in teams:
+            badge = t.get("strBadge")
+            if not badge:
+                continue
+            for campo in ["strTeam", "strTeamShort", "strAlternate"]:
+                val = str(t.get(campo) or "").strip().lower()
+                if val:
+                    for parte in val.split(","):
+                        p = parte.strip()
+                        if p:
+                            mapa[p] = badge
+        return mapa
+    except Exception:
+        return {}
+
+
+@st.cache_data(ttl=86400)
 def obtener_escudo_url(liga, equipo):
+    # 1) Buscar primero en el lote completo de la liga (1 sola petición por liga)
+    id_league, _ = obtener_info_liga_tsdb(liga)
+    if id_league:
+        mapa_liga = obtener_escudos_por_liga_id(id_league)
+        alias_eq = ALIAS_ESCUDOS.get(equipo, equipo).lower()
+        for candidato in [equipo.lower(), alias_eq, equipo.replace("-", " ").lower()]:
+            if candidato in mapa_liga:
+                return mapa_liga[candidato]
+
+    # 2) Fallback individual por nombre
     busqueda = "Everton de Vina del Mar" if ("Chile" in liga and equipo == "Everton") else ALIAS_ESCUDOS.get(equipo, equipo)
     try:
         r = requests.get("https://www.thesportsdb.com/api/v1/json/123/searchteams.php", params={"t": busqueda}, timeout=5)
@@ -294,14 +399,15 @@ def obtener_escudo_url(liga, equipo):
     return None
 
 
-def escudo_html(url, nombre, color="#2563eb"):
+def escudo_html(url, nombre, color="#2563eb", size=72):
     if url:
-        return f'<img src="{url}" class="hero-crest" alt="{nombre}">'
+        return f'<img src="{url}" style="width:{size}px;height:{size}px;object-fit:contain;" alt="{nombre}">'
     sig = re.sub(r"[^A-Z]", "", nombre.upper())[:3] or nombre[:3].upper()
+    fs = max(10, size // 4)
     return (
-        f'<div style="width:68px;height:68px;border-radius:50%;background:{color};'
-        f'border:3px solid #fff;display:flex;align-items:center;justify-content:center;'
-        f'font-weight:900;font-size:18px;color:#fff;">{sig}</div>'
+        f'<div style="width:{size}px;height:{size}px;border-radius:50%;background:{color};'
+        f'border:2px solid #fff;display:inline-flex;align-items:center;justify-content:center;'
+        f'font-weight:900;font-size:{fs}px;color:#fff;flex-shrink:0;">{sig}</div>'
     )
 
 
@@ -338,7 +444,6 @@ def calcular_matriz(params_liga, local, visita, max_goles=7):
         ("Ambos Marcan (BTTS)", btts, "#f59e0b"),
     ]
 
-    # Pick destacado en rango útil (62% a 88%)
     utiles = [x for x in mercados if 0.62 <= x[1] <= 0.88]
     pick_top = sorted(utiles, key=lambda x: x[1], reverse=True)[0] if utiles else sorted(mercados, key=lambda x: x[1], reverse=True)[0]
 
@@ -390,8 +495,10 @@ if not os.path.exists(ARCHIVO_MODELO):
 
 mt_m = os.path.getmtime(ARCHIVO_MODELO)
 mt_t = os.path.getmtime(ARCHIVO_TOP10) if os.path.exists(ARCHIVO_TOP10) else 0
+mt_h = os.path.getmtime(ARCHIVO_HISTORIAL) if os.path.exists(ARCHIVO_HISTORIAL) else 0
+
 parametros, historico, df_prox, df_sol, df_val, df_cy, actualizado = cargar_datos(mt_m, mt_t)
-df_roi_global = cargar_historial_roi()
+df_roi_global = cargar_historial_roi(mt_h)
 
 roi_pill_html = ""
 if not df_roi_global.empty:
@@ -444,17 +551,16 @@ with tab1:
         lam, mu, p1, px, p2, pl, pv, m, mercados, pick_top, top5_marcs, corners, tarjetas = calcular_matriz(parametros[liga_sel], loc_sel, vis_sel)
         url_l, url_v = obtener_escudo_url(liga_sel, loc_sel), obtener_escudo_url(liga_sel, vis_sel)
 
-        # 1) HERO SCOREBOARD SIMÉTRICO + BARRA 1X2
         st.markdown(
             f'<div class="hero-board">'
             f'<div class="hero-row">'
-            f'<div class="hero-team">{escudo_html(url_l, loc_sel, "#2563eb")}'
+            f'<div class="hero-team">{escudo_html(url_l, loc_sel, "#2563eb", 72)}'
             f'<div class="hero-tname">{loc_sel}</div>'
             f'<div class="hero-meta">ATQ {pl["alpha"]:.2f} · DEF {pl["beta"]:.2f} · RTG {pl["alpha"]+pl["beta"]:.2f}</div></div>'
             f'<div class="hero-center"><div class="xg-lbl">Goles Esperados (xG)</div>'
             f'<div class="xg-score">{lam:.2f} <span style="color:#475569;font-size:30px;">-</span> {mu:.2f}</div>'
             f'<div class="xg-sub">Ventaja Local +{(np.exp(pl["gamma"])-1)*100:.1f}% · Rho {pl["rho"]:.3f}</div></div>'
-            f'<div class="hero-team">{escudo_html(url_v, vis_sel, "#e50914")}'
+            f'<div class="hero-team">{escudo_html(url_v, vis_sel, "#e50914", 72)}'
             f'<div class="hero-tname">{vis_sel}</div>'
             f'<div class="hero-meta">ATQ {pv["alpha"]:.2f} · DEF {pv["beta"]:.2f} · RTG {pv["alpha"]+pv["beta"]:.2f}</div></div>'
             f'</div>'
@@ -471,7 +577,6 @@ with tab1:
             unsafe_allow_html=True,
         )
 
-        # 2) PICK DESTACADO DEL MODELO
         pk_nom, pk_prob, _ = pick_top
         st.markdown(
             f'<div class="pick-banner">'
@@ -482,9 +587,7 @@ with tab1:
             unsafe_allow_html=True,
         )
 
-        # 3) BLOQUE CENTRAL (2 columnas)
         col_izq, col_der = st.columns([1.05, 1.15])
-
         with col_izq:
             st.markdown('<div class="espn-sec">Mercados y Cuotas Justas</div>', unsafe_allow_html=True)
             rows_html = ""
@@ -501,65 +604,39 @@ with tab1:
 
             st.markdown('<div class="espn-sec">Calculadora Rápida de Valor</div>', unsafe_allow_html=True)
             c_m1, c_m2 = st.columns([1.4, 1])
-            with c_m1:
-                m_elegido = st.selectbox("Mercado", [x[0] for x in mercados], label_visibility="collapsed")
-            with c_m2:
-                cuota_casa = st.number_input("Tu cuota", min_value=1.01, max_value=30.0, value=2.00, step=0.05, label_visibility="collapsed")
+            with c_m1: m_elegido = st.selectbox("Mercado", [x[0] for x in mercados], label_visibility="collapsed")
+            with c_m2: cuota_casa = st.number_input("Tu cuota", min_value=1.01, max_value=30.0, value=2.00, step=0.05, label_visibility="collapsed")
             prob_sel = {x[0]: x[1] for x in mercados}[m_elegido]
             edge = prob_sel * cuota_casa - 1.0
-            if edge > 0.05:
-                st.success(f"VALOR FUERTE: +{edge*100:.1f}% (Cuota justa: {1/prob_sel:.2f})")
-            elif edge >= 0:
-                st.info(f"Valor leve: +{edge*100:.1f}% (Cuota justa: {1/prob_sel:.2f})")
-            else:
-                st.error(f"Sin valor: {edge*100:.1f}% (Cuota justa: {1/prob_sel:.2f})")
+            if edge > 0.05: st.success(f"VALOR FUERTE: +{edge*100:.1f}% (Cuota justa: {1/prob_sel:.2f})")
+            elif edge >= 0: st.info(f"Valor leve: +{edge*100:.1f}% (Cuota justa: {1/prob_sel:.2f})")
+            else: st.error(f"Sin valor: {edge*100:.1f}% (Cuota justa: {1/prob_sel:.2f})")
 
         with col_der:
             st.markdown('<div class="espn-sec">Top 5 Marcadores Exactos</div>', unsafe_allow_html=True)
             tiles = ""
             for idx, (sc, pr, _) in enumerate(top5_marcs):
                 cls = "sc-tile top1" if idx == 0 else "sc-tile"
-                tiles += (
-                    f'<div class="{cls}"><div class="sc-val">{sc}</div>'
-                    f'<div class="sc-pct">{pr*100:.1f}%</div>'
-                    f'<div class="sc-odd">@{1/pr:.2f}</div></div>'
-                )
+                tiles += f'<div class="{cls}"><div class="sc-val">{sc}</div><div class="sc-pct">{pr*100:.1f}%</div><div class="sc-odd">@{1/pr:.2f}</div></div>'
             st.markdown(f'<div class="sc-grid">{tiles}</div>', unsafe_allow_html=True)
 
             st.markdown('<div class="espn-sec">Córners y Tarjetas Amarillas</div>', unsafe_allow_html=True)
             if corners or tarjetas:
                 cy_html = ""
                 if corners:
-                    cy_html += (
-                        f'<div style="font-size:13px;font-weight:900;color:#ffffff;margin-bottom:8px;">'
-                        f'🚩 Córners Esperados: <span style="color:#38bdf8;">{corners["tot"]:.1f}</span> '
-                        f'<span style="color:#94a3b8;font-size:11.5px;font-weight:600;">({loc_sel} {corners["l"]:.1f} · {vis_sel} {corners["v"]:.1f})</span></div>'
-                    )
+                    cy_html += f'<div style="font-size:13px;font-weight:900;color:#fff;margin-bottom:8px;">🚩 Córners Esperados: <span style="color:#38bdf8;">{corners["tot"]:.1f}</span> <span style="color:#94a3b8;font-size:11.5px;font-weight:600;">({loc_sel} {corners["l"]:.1f} · {vis_sel} {corners["v"]:.1f})</span></div>'
                     for lbl_c, pr_c in [("Más de 8.5 córners", corners["o85"]), ("Más de 9.5 córners", corners["o95"]), ("Más de 10.5 córners", corners["o105"])]:
-                        cy_html += (
-                            f'<div class="stat-line"><div class="sl-top"><span style="color:#e2e8f0;">{lbl_c}</span>'
-                            f'<span style="color:#38bdf8;">{pr_c*100:.1f}% <span style="color:#64748b;">(@{1/pr_c:.2f})</span></span></div>'
-                            f'<div class="mkt-bar-bg"><div class="mkt-bar-fill" style="width:{pr_c*100:.1f}%;background:#38bdf8;"></div></div></div>'
-                        )
+                        cy_html += f'<div class="stat-line"><div class="sl-top"><span style="color:#e2e8f0;">{lbl_c}</span><span style="color:#38bdf8;">{pr_c*100:.1f}% <span style="color:#64748b;">(@{1/pr_c:.2f})</span></span></div><div class="mkt-bar-bg"><div class="mkt-bar-fill" style="width:{pr_c*100:.1f}%;background:#38bdf8;"></div></div></div>'
                 if corners and tarjetas:
                     cy_html += '<div style="height:1px;background:#252b3b;margin:13px 0;"></div>'
                 if tarjetas:
-                    cy_html += (
-                        f'<div style="font-size:13px;font-weight:900;color:#ffffff;margin-bottom:8px;">'
-                        f'🟨 Amarillas Esperadas: <span style="color:#fbbf24;">{tarjetas["tot"]:.1f}</span> '
-                        f'<span style="color:#94a3b8;font-size:11.5px;font-weight:600;">({loc_sel} {tarjetas["l"]:.1f} · {vis_sel} {tarjetas["v"]:.1f})</span></div>'
-                    )
+                    cy_html += f'<div style="font-size:13px;font-weight:900;color:#fff;margin-bottom:8px;">🟨 Amarillas Esperadas: <span style="color:#fbbf24;">{tarjetas["tot"]:.1f}</span> <span style="color:#94a3b8;font-size:11.5px;font-weight:600;">({loc_sel} {tarjetas["l"]:.1f} · {vis_sel} {tarjetas["v"]:.1f})</span></div>'
                     for lbl_y, pr_y in [("Más de 3.5 amarillas", tarjetas["o35"]), ("Más de 4.5 amarillas", tarjetas["o45"]), ("Más de 5.5 amarillas", tarjetas["o55"])]:
-                        cy_html += (
-                            f'<div class="stat-line"><div class="sl-top"><span style="color:#e2e8f0;">{lbl_y}</span>'
-                            f'<span style="color:#fbbf24;">{pr_y*100:.1f}% <span style="color:#64748b;">(@{1/pr_y:.2f})</span></span></div>'
-                            f'<div class="mkt-bar-bg"><div class="mkt-bar-fill" style="width:{pr_y*100:.1f}%;background:#fbbf24;"></div></div></div>'
-                        )
+                        cy_html += f'<div class="stat-line"><div class="sl-top"><span style="color:#e2e8f0;">{lbl_y}</span><span style="color:#fbbf24;">{pr_y*100:.1f}% <span style="color:#64748b;">(@{1/pr_y:.2f})</span></span></div><div class="mkt-bar-bg"><div class="mkt-bar-fill" style="width:{pr_y*100:.1f}%;background:#fbbf24;"></div></div></div>'
                 st.markdown(f'<div class="espn-card">{cy_html}</div>', unsafe_allow_html=True)
             else:
-                st.info("Córners y tarjetas disponibles solo para las 10 ligas europeas.")
+                st.info("Córners y tarjetas disponibles solo para las ligas europeas de Football-Data.")
 
-        # 4) FORMA RECIENTE
         st.markdown('<div class="espn-sec">Forma Reciente (Últimos 5 en Liga)</div>', unsafe_allow_html=True)
         cf1, cf2 = st.columns(2)
         for col_w, eq_n in [(cf1, loc_sel), (cf2, vis_sel)]:
@@ -571,13 +648,10 @@ with tab1:
                     f'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">'
                     f'<b style="font-size:15px;">{eq_n}</b>'
                     f'<span style="background:#252b3b;color:#38bdf8;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:800;">{pts} PTS</span></div>'
-                    f'{pills}'
-                    f'<div style="color:#94a3b8;font-size:12px;margin-top:10px;">Marcó en {marc}/{n_p} · Media {mgf:.1f} a favor ({mga:.1f} en contra) · Ambos marcan {bts}/{n_p}</div>'
-                    f'</div>',
-                    unsafe_allow_html=True,
+                    f'{pills}<div style="color:#94a3b8;font-size:12px;margin-top:10px;">Marcó en {marc}/{n_p} · Media {mgf:.1f} a favor ({mga:.1f} en contra) · Ambos marcan {bts}/{n_p}</div>'
+                    f'</div>', unsafe_allow_html=True,
                 )
 
-        # 5) MATRIZ 0-7 DESPLEGABLE (para mantener la vista limpia)
         with st.expander("🔍 Ver matriz exacta de probabilidades (0–7 goles)"):
             max_p = float(np.max(m))
             html_tbl = "<table class='heatmap'><tr><th>L \\ V</th>" + "".join(f"<th>{j}</th>" for j in range(8)) + "</tr>"
@@ -590,6 +664,46 @@ with tab1:
                     html_tbl += f"<td style='background:{bg};'>{val*100:.1f}%</td>"
                 html_tbl += "</tr>"
             st.markdown(html_tbl + "</table>", unsafe_allow_html=True)
+
+        with st.expander("⏱️ Calculadora En Vivo (simular partido en juego)"):
+            ev_c1, ev_c2, ev_c3, ev_c4 = st.columns([1, 1, 1, 1.3])
+            with ev_c1: minuto = st.number_input("Minuto actual", min_value=1, max_value=89, value=60, step=1)
+            with ev_c2: gl_act = st.number_input(f"Goles {loc_sel}", min_value=0, max_value=10, value=0, step=1)
+            with ev_c3: gv_act = st.number_input(f"Goles {vis_sel}", min_value=0, max_value=10, value=0, step=1)
+            with ev_c4: roja = st.selectbox("Tarjeta roja", ["Ninguna", f"Roja {loc_sel}", f"Roja {vis_sel}"])
+
+            factor_t = max(0.03, (92.0 - minuto) / 92.0)
+            lam_r, mu_r = lam * factor_t, mu * factor_t
+            if roja == f"Roja {loc_sel}": lam_r *= 0.72; mu_r *= 1.28
+            elif roja == f"Roja {vis_sel}": mu_r *= 0.72; lam_r *= 1.28
+
+            mr = np.outer([poisson.pmf(i, lam_r) for i in range(7)], [poisson.pmf(j, mu_r) for j in range(7)])
+            mr[0, 0] *= max(0.0, 1.0 - lam_r * mu_r * pl["rho"])
+            mr[0, 1] *= max(0.0, 1.0 + lam_r * pl["rho"])
+            mr[1, 0] *= max(0.0, 1.0 + mu_r * pl["rho"])
+            mr[1, 1] *= max(0.0, 1.0 - pl["rho"])
+            mr /= np.sum(mr)
+
+            p1_v = float(sum(mr[i, j] for i in range(7) for j in range(7) if gl_act + i > gv_act + j))
+            px_v = float(sum(mr[i, j] for i in range(7) for j in range(7) if gl_act + i == gv_act + j))
+            p2_v = float(sum(mr[i, j] for i in range(7) for j in range(7) if gl_act + i < gv_act + j))
+            mercs_v = [
+                (f"Gana {loc_sel} (1)", p1_v), ("Empate (X)", px_v), (f"Gana {vis_sel} (2)", p2_v),
+                (f"Más de {gl_act + gv_act + 0.5:.1f} goles (1+ gol más)", 1.0 - float(mr[0, 0])),
+                ("Ambos Marcan (BTTS)", float(sum(mr[i, j] for i in range(7) for j in range(7) if gl_act + i >= 1 and gv_act + j >= 1))),
+            ]
+            st.dataframe(pd.DataFrame([{
+                "Mercado en Vivo": nm, "Prob. Restante": f"{pr*100:.1f}%", "Cuota Justa En Vivo": round(1.0 / pr, 2) if pr > 0.005 else "-"
+            } for nm, pr in mercs_v]), hide_index=True, use_container_width=True)
+
+            cv1, cv2 = st.columns([1.4, 1])
+            with cv1: mv_sel = st.selectbox("Comparar cuota en vivo", [x[0] for x in mercs_v])
+            with cv2: cuota_v = st.number_input("Cuota en vivo", min_value=1.01, max_value=50.0, value=2.20, step=0.05)
+            pr_v = dict(mercs_v)[mv_sel]
+            edge_v = pr_v * cuota_v - 1.0
+            if edge_v > 0.05: st.success(f"VALOR EN VIVO: +{edge_v*100:.1f}% (Cuota justa: {1/pr_v:.2f})")
+            elif edge_v >= 0: st.info(f"Valor leve: +{edge_v*100:.1f}% (Cuota justa: {1/pr_v:.2f})")
+            else: st.error(f"Sin valor ahora: {edge_v*100:.1f}% (Cuota justa: {1/pr_v:.2f})")
 
 # ==========================================
 # TAB 2: TOP 10 DEL DÍA
@@ -608,15 +722,66 @@ with tab2:
     else: st.info("No hay Value Bets con cuotas Bet365 publicados para esta ventana.")
 
 # ==========================================
-# TAB 3: PRÓXIMA FECHA
+# TAB 3: PRÓXIMA FECHA CON ESCUDOS (ESPN)
 # ==========================================
 with tab3:
     hoy_cl = hoy_chile_str()
     df_prox_hoy = df_prox[df_prox["Fecha"] >= hoy_cl].copy() if not df_prox.empty else pd.DataFrame()
+
     if not df_prox_hoy.empty:
-        ligas_p = ["Todas"] + sorted(df_prox_hoy["Liga"].unique().tolist())
-        f_liga = st.selectbox("Filtrar por Liga", ligas_p)
-        st.dataframe(df_prox_hoy if f_liga == "Todas" else df_prox_hoy[df_prox_hoy["Liga"] == f_liga], hide_index=True, use_container_width=True)
+        fp1, fp2 = st.columns(2)
+        with fp1:
+            ligas_p = ["Todas"] + sorted(df_prox_hoy["Liga"].unique().tolist())
+            f_liga = st.selectbox("Filtrar por Liga", ligas_p)
+        with fp2:
+            fechas_p = ["Todas"] + sorted(df_prox_hoy["Fecha"].unique().tolist())
+            f_fecha = st.selectbox("Filtrar por Fecha", fechas_p)
+
+        vista = df_prox_hoy.copy()
+        if f_liga != "Todas":
+            vista = vista[vista["Liga"] == f_liga]
+        if f_fecha != "Todas":
+            vista = vista[vista["Fecha"] == f_fecha]
+
+        if vista.empty:
+            st.info("No hay partidos con ese filtro.")
+        else:
+            max_mostrar = 30
+            if len(vista) > max_mostrar:
+                st.caption(f"Mostrando los primeros {max_mostrar} de {len(vista)} partidos. Usa los filtros arriba para ver una liga o fecha puntual.")
+                vista = vista.head(max_mostrar)
+
+            cards_html = ""
+            for _, row in vista.iterrows():
+                lg = row["Liga"]
+                _, badge_liga = obtener_info_liga_tsdb(lg)
+                el_url = obtener_escudo_url(lg, row["Local"])
+                ev_url = obtener_escudo_url(lg, row["Visita"])
+
+                logo_lg_html = f'<img src="{badge_liga}" alt="{lg}">' if badge_liga else '<span>⚽</span>'
+                hora_s = f" · {row['Hora']}" if row["Hora"] else ""
+
+                cards_html += (
+                    f'<div class="fx-card">'
+                    f'<div class="fx-top">'
+                    f'<span class="fx-league">{logo_lg_html}<span>{lg}</span></span>'
+                    f'<span>{row["Fecha"]}{hora_s}</span>'
+                    f'</div>'
+                    f'<div class="fx-main">'
+                    f'<div class="fx-matchup">'
+                    f'<span class="fx-team">{escudo_html(el_url, row["Local"], "#2563eb", 28)}<span>{row["Local"]}</span></span>'
+                    f'<span class="fx-vs">VS</span>'
+                    f'<span class="fx-team"><span>{row["Visita"]}</span>{escudo_html(ev_url, row["Visita"], "#e50914", 28)}</span>'
+                    f'</div>'
+                    f'<div class="fx-metrics">'
+                    f'<span class="fx-pill">xG <b style="color:#38bdf8;">{row["xG L"]:.2f}-{row["xG V"]:.2f}</b></span>'
+                    f'<span class="fx-pill">1X2: <b>{row["Prob 1"]}</b> / {row["Prob X"]} / <b>{row["Prob 2"]}</b></span>'
+                    f'<span class="fx-pill">+2.5: <b style="color:#34d399;">{row["Over 2.5"]}</b></span>'
+                    f'<span class="fx-pill">BTTS: <b style="color:#fbbf24;">{row["BTTS"]}</b></span>'
+                    f'<span class="fx-pill">Top: <b>{row["Marcador Top"]}</b></span>'
+                    f'</div></div></div>'
+                )
+            st.markdown(cards_html, unsafe_allow_html=True)
     else:
         st.info(f"No hay partidos programados desde hoy ({hoy_cl}). Apenas se publique la próxima fecha aparecerán aquí solos.")
 
