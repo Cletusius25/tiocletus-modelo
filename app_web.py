@@ -10,6 +10,7 @@ st.set_page_config(page_title="Los Picks del TioCletus", page_icon="🐶", layou
 
 ARCHIVO_MODELO = "Modelo_Dixon_Coles_12_Ligas.xlsx"
 ARCHIVO_TOP10 = "Top_10_Picks.xlsx"
+ARCHIVO_HISTORIAL = "historial_picks.csv"
 
 ALIAS_ESCUDOS = {
     "Man City": "Manchester City", "Man United": "Manchester United",
@@ -35,6 +36,9 @@ st.markdown("""
   .stApp { background-color: #0f172a; color: #f8fafc; }
   .fm-card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 16px 20px; margin-bottom: 14px; }
   .fm-title { color: #38bdf8; font-size: 13px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; margin-bottom: 10px; }
+  .kpi-card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 16px 18px; text-align: center; }
+  .kpi-lbl { color: #94a3b8; font-size: 11px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; }
+  .kpi-val { font-size: 30px; font-weight: 900; margin-top: 4px; }
   .xg-big { font-size: 42px; font-weight: 900; line-height: 1.1; }
   .badge-w { background:#059669; color:#fff; padding:4px 9px; border-radius:6px; font-weight:800; font-size:12px; display:inline-block; margin-right:4px; }
   .badge-d { background:#64748b; color:#fff; padding:4px 9px; border-radius:6px; font-weight:800; font-size:12px; display:inline-block; margin-right:4px; }
@@ -64,14 +68,10 @@ def cargar_datos():
                 "base": float(ws_p.cell(r, 6).value),
                 "gamma": float(ws_p.cell(r, 7).value),
                 "rho": float(ws_p.cell(r, 8).value),
-                "c_alpha": f_opt(ws_p.cell(r, 13).value),
-                "c_beta":  f_opt(ws_p.cell(r, 14).value),
-                "c_base":  f_opt(ws_p.cell(r, 15).value),
-                "c_gamma": f_opt(ws_p.cell(r, 16).value),
-                "y_alpha": f_opt(ws_p.cell(r, 17).value),
-                "y_beta":  f_opt(ws_p.cell(r, 18).value),
-                "y_base":  f_opt(ws_p.cell(r, 19).value),
-                "y_gamma": f_opt(ws_p.cell(r, 20).value),
+                "c_alpha": f_opt(ws_p.cell(r, 13).value), "c_beta": f_opt(ws_p.cell(r, 14).value),
+                "c_base": f_opt(ws_p.cell(r, 15).value),  "c_gamma": f_opt(ws_p.cell(r, 16).value),
+                "y_alpha": f_opt(ws_p.cell(r, 17).value), "y_beta": f_opt(ws_p.cell(r, 18).value),
+                "y_base": f_opt(ws_p.cell(r, 19).value),  "y_gamma": f_opt(ws_p.cell(r, 20).value),
             }
             actualizado = str(ws_p.cell(r, 10).value or "")
 
@@ -111,6 +111,29 @@ def cargar_datos():
         if "Top_5_Corners_Tarjetas" in xl.sheet_names: df_cy = pd.read_excel(xl, "Top_5_Corners_Tarjetas", skiprows=2)
 
     return parametros, historico, pd.DataFrame(proximos), df_sol, df_val, df_cy, actualizado
+
+
+@st.cache_data(ttl=120)
+def cargar_historial_roi():
+    if not os.path.exists(ARCHIVO_HISTORIAL):
+        return pd.DataFrame()
+    df = pd.read_csv(ARCHIVO_HISTORIAL)
+    if df.empty:
+        return df
+    df["Resultado"] = df["Resultado"].astype(str).str.strip().str.upper()
+    df["Cuota"] = pd.to_numeric(df["Cuota"], errors="coerce").fillna(1.0)
+    df["Stake"] = pd.to_numeric(df["Stake"], errors="coerce").fillna(1.0)
+    df["Prob_Modelo"] = pd.to_numeric(df["Prob_Modelo"], errors="coerce")
+
+    def calc_gan(row):
+        r = row["Resultado"]
+        if r == "G": return row["Stake"] * (row["Cuota"] - 1.0)
+        if r == "P": return -row["Stake"]
+        if r == "N": return 0.0
+        return np.nan
+
+    df["Ganancia_u"] = df.apply(calc_gan, axis=1)
+    return df
 
 
 @st.cache_data(ttl=86400)
@@ -163,7 +186,6 @@ def calcular_matriz(params_liga, local, visita, max_goles=7):
             marcs.append((f"{i}-{j}", float(m[i, j]), desc))
     marcs.sort(key=lambda x: x[1], reverse=True)
 
-    # Córners y Tarjetas
     corners, tarjetas = None, None
     if pl["c_base"] is not None and pv["c_base"] is not None:
         cl = float(np.exp(pl["c_base"] + pl["c_alpha"] - pv["c_beta"] + pl["c_gamma"]))
@@ -210,7 +232,12 @@ with c_tit:
     st.title("LOS PICKS DEL TIOCLETUS | Modelo Dixon-Coles")
     st.caption(f"12 Ligas (Europa + Chile)  ·  Última actualización: {actualizado}")
 
-tab1, tab2, tab3 = st.tabs(["⚽ Simulador de Partido", "🔥 Top 10 Automático", "📅 Próxima Fecha"])
+tab1, tab2, tab3, tab4 = st.tabs([
+    "⚽ Simulador de Partido",
+    "🔥 Top 10 Automático",
+    "📅 Próxima Fecha",
+    "📈 Track Record / ROI",
+])
 
 with tab1:
     ligas = list(parametros.keys())
@@ -283,7 +310,6 @@ with tab1:
                 "Marcador": sc, "Probabilidad": f"{pr*100:.1f}%", "Cuota Justa": round(1/pr, 2), "Resultado": d
             } for sc, pr, d in top5_marcs]), hide_index=True, use_container_width=True)
 
-        # Córners y Tarjetas Amarillas
         st.markdown("<div class='fm-title' style='margin-top:10px;'>Córners y Tarjetas Amarillas</div>", unsafe_allow_html=True)
         cc1, cc2 = st.columns(2)
         with cc1:
@@ -311,7 +337,6 @@ with tab1:
             else:
                 st.info("Tarjetas disponibles solo para las 10 ligas europeas.")
 
-        # Forma reciente
         st.markdown("<div class='fm-title' style='margin-top:6px;'>Forma Reciente (Últimos 5 en Liga)</div>", unsafe_allow_html=True)
         cf1, cf2 = st.columns(2)
         for col_w, eq_n in [(cf1, loc_sel), (cf2, vis_sel)]:
@@ -345,3 +370,83 @@ with tab3:
         st.dataframe(df_prox if f_liga == "Todas" else df_prox[df_prox["Liga"] == f_liga], hide_index=True, use_container_width=True)
     else:
         st.info("No hay partidos próximos cargados.")
+
+with tab4:
+    st.subheader("📈 Track Record Transparente & ROI")
+    df_roi = cargar_historial_roi()
+    if df_roi.empty:
+        st.info("Aún no hay picks registrados en `historial_picks.csv`.")
+    else:
+        resueltos = df_roi[df_roi["Resultado"].isin(["G", "P", "N"])].copy()
+        pendientes = df_roi[df_roi["Resultado"] == "PEND"]
+
+        ganadas = int((resueltos["Resultado"] == "G").sum())
+        perdidas = int((resueltos["Resultado"] == "P").sum())
+        nulas = int((resueltos["Resultado"] == "N").sum())
+        total_dec = ganadas + perdidas
+        win_rate = (ganadas / total_dec * 100) if total_dec > 0 else 0.0
+        total_stake = float(resueltos["Stake"].sum())
+        beneficio = float(resueltos["Ganancia_u"].sum()) if not resueltos.empty else 0.0
+        roi_pct = (beneficio / total_stake * 100) if total_stake > 0 else 0.0
+
+        # Racha actual
+        racha_txt = "—"
+        racha_col = "#94a3b8"
+        dec_list = [r for r in resueltos["Resultado"].tolist() if r in ("G", "P")]
+        if dec_list:
+            ultimo = dec_list[-1]
+            cnt = 0
+            for val in reversed(dec_list):
+                if val == ultimo:
+                    cnt += 1
+                else:
+                    break
+            racha_txt = f"{cnt} {'Verde(s) 🔥' if ultimo == 'G' else 'Rojo(s)'}"
+            racha_col = "#34d399" if ultimo == "G" else "#f87171"
+
+        k1, k2, k3, k4 = st.columns(4)
+        with k1:
+            st.markdown(f"<div class='kpi-card'><div class='kpi-lbl'>Récord (G / P)</div><div class='kpi-val' style='color:#38bdf8;'>{ganadas} - {perdidas}</div><div style='color:#94a3b8;font-size:12px;'>{win_rate:.1f}% acierto · {len(pendientes)} pend.</div></div>", unsafe_allow_html=True)
+        with k2:
+            c_ben = "#34d399" if beneficio >= 0 else "#f87171"
+            st.markdown(f"<div class='kpi-card'><div class='kpi-lbl'>Beneficio Neto</div><div class='kpi-val' style='color:{c_ben};'>{beneficio:+.2f} u</div><div style='color:#94a3b8;font-size:12px;'>Apostado: {total_stake:.1f} u</div></div>", unsafe_allow_html=True)
+        with k3:
+            c_roi = "#34d399" if roi_pct >= 0 else "#f87171"
+            st.markdown(f"<div class='kpi-card'><div class='kpi-lbl'>ROI / Yield</div><div class='kpi-val' style='color:{c_roi};'>{roi_pct:+.1f}%</div><div style='color:#94a3b8;font-size:12px;'>Nulas: {nulas}</div></div>", unsafe_allow_html=True)
+        with k4:
+            st.markdown(f"<div class='kpi-card'><div class='kpi-lbl'>Racha Actual</div><div class='kpi-val' style='color:{racha_col}; font-size:24px; padding-top:6px;'>{racha_txt}</div><div style='color:#94a3b8;font-size:12px;'>Transparencia total</div></div>", unsafe_allow_html=True)
+
+        # Curva de ganancia acumulada (estilo línea morada FM)
+        if not resueltos.empty:
+            st.markdown("<div class='fm-title' style='margin-top:18px;'>Curva de Ganancia Acumulada (Unidades)</div>", unsafe_allow_html=True)
+            df_curva = resueltos.reset_index(drop=True).copy()
+            df_curva["#"] = df_curva.index + 1
+            df_curva["Unidades Acumuladas"] = df_curva["Ganancia_u"].cumsum()
+            st.line_chart(df_curva.set_index("#")[["Unidades Acumuladas"]], color="#a855f7", use_container_width=True)
+
+            # Desglose por Liga
+            st.markdown("<div class='fm-title' style='margin-top:12px;'>Rendimiento por Liga</div>", unsafe_allow_html=True)
+            res_liga = resueltos.groupby("Liga").agg(
+                Picks=("Resultado", "count"),
+                Ganados=("Resultado", lambda s: int((s == "G").sum())),
+                Apostado=("Stake", "sum"),
+                Ganancia_u=("Ganancia_u", "sum"),
+            ).reset_index()
+            res_liga["Acierto %"] = (res_liga["Ganados"] / res_liga["Picks"] * 100).round(1)
+            res_liga["ROI %"] = (res_liga["Ganancia_u"] / res_liga["Apostado"] * 100).round(1)
+            res_liga["Ganancia_u"] = res_liga["Ganancia_u"].round(2)
+            st.dataframe(res_liga.sort_values("ROI %", ascending=False), hide_index=True, use_container_width=True)
+
+        # Tabla histórica filtrable
+        st.markdown("<div class='fm-title' style='margin-top:12px;'>Historial Completo de Picks</div>", unsafe_allow_html=True)
+        fc1, fc2 = st.columns(2)
+        with fc1:
+            est_f = st.selectbox("Estado", ["Todos", "G", "P", "PEND", "N"])
+        with fc2:
+            lig_f = st.selectbox("Liga historial", ["Todas"] + sorted(df_roi["Liga"].dropna().unique().tolist()))
+
+        vista_h = df_roi.copy()
+        if est_f != "Todos": vista_h = vista_h[vista_h["Resultado"] == est_f]
+        if lig_f != "Todas": vista_h = vista_h[vista_h["Liga"] == lig_f]
+        vista_h = vista_h.sort_values("Fecha", ascending=False)
+        st.dataframe(vista_h, hide_index=True, use_container_width=True)
