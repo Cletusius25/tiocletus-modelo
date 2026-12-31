@@ -11,7 +11,7 @@ ARCHIVO_MODELO = "Modelo_Dixon_Coles_12_Ligas.xlsx"
 ARCHIVO_HISTORIAL = "historial_picks.csv"
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
-LINK_WEB = "https://tiocletus-modelo-chrqtka9darqnobcf2tswz.streamlit.app/"
+LINK_WEB = "https://tiocletus-futbol.streamlit.app/"
 MIN_PARTIDOS_TEMP = 8
 
 
