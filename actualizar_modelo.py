@@ -1,6 +1,10 @@
 import os
+import re
+import unicodedata
+import difflib
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
+import requests
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
@@ -41,6 +45,58 @@ LIGAS_FOOTBALL_DATA = {
 }
 CODIGOS_A_LIGA = {v: k for k, v in LIGAS_FOOTBALL_DATA.items()}
 
+ESPN_CODES_FD = {
+    "Premier League": "eng.1",
+    "Championship": "eng.2",
+    "La Liga": "esp.1",
+    "La Liga 2 (Espana)": "esp.2",
+    "Serie A": "ita.1",
+    "Bundesliga": "ger.1",
+    "Ligue 1": "fra.1",
+    "Eredivisie (Holanda)": "ned.1",
+    "Pro League (Belgica)": "bel.1",
+    "Liga Portugal": "por.1",
+    "Super Lig (Turquia)": "tur.1",
+    "Premiership (Escocia)": "sco.1",
+    "Championship (Escocia 2)": "sco.2",
+    "Super League (Grecia)": "gre.1",
+}
+
+# Mapeo nombre Football-Data -> nombre ESPN para empatar equipos
+ALIAS_FD_A_ESPN = {
+    "Man City": "Manchester City", "Man United": "Manchester United",
+    "Nott'm Forest": "Nottingham Forest", "Wolves": "Wolverhampton Wanderers",
+    "Newcastle": "Newcastle United", "Tottenham": "Tottenham Hotspur",
+    "West Ham": "West Ham United", "Brighton": "Brighton & Hove Albion",
+    "Leeds": "Leeds United", "Leicester": "Leicester City",
+    "Ipswich": "Ipswich Town", "Coventry": "Coventry City", "Bournemouth": "AFC Bournemouth",
+    "West Brom": "West Bromwich Albion", "Preston": "Preston North End",
+    "QPR": "Queens Park Rangers", "Sheffield Weds": "Sheffield Wednesday",
+    "Hull": "Hull City", "Norwich": "Norwich City", "Cardiff": "Cardiff City",
+    "Swansea": "Swansea City", "Stoke": "Stoke City", "Derby": "Derby County",
+    "Luton": "Luton Town", "Oxford": "Oxford United", "Birmingham": "Birmingham City",
+    "Blackburn": "Blackburn Rovers", "Plymouth": "Plymouth Argyle",
+    "Ath Madrid": "Atletico Madrid", "Ath Bilbao": "Athletic Club",
+    "Betis": "Real Betis", "Celta": "Celta Vigo", "Sociedad": "Real Sociedad",
+    "Espanol": "Espanyol", "Vallecano": "Rayo Vallecano",
+    "La Coruna": "Deportivo La Coruna", "Alaves": "Deportivo Alaves",
+    "Sp Gijon": "Sporting Gijon", "Santander": "Racing Santander",
+    "Inter": "Inter Milan", "Milan": "AC Milan", "Roma": "AS Roma", "Verona": "Hellas Verona",
+    "Dortmund": "Borussia Dortmund", "Ein Frankfurt": "Eintracht Frankfurt",
+    "M'gladbach": "Borussia Monchengladbach", "Leverkusen": "Bayer Leverkusen",
+    "St Pauli": "FC St. Pauli", "FC Koln": "FC Cologne",
+    "Paris SG": "Paris Saint-Germain", "St Etienne": "Saint-Etienne",
+    "Sp Braga": "SC Braga", "Sp Lisbon": "Sporting CP", "Guimaraes": "Vitoria de Guimaraes",
+    "Estrela": "Estrela da Amadora",
+    "PSV Eindhoven": "PSV Eindhoven", "AZ Alkmaar": "AZ Alkmaar",
+    "For Sittard": "Fortuna Sittard", "Nijmegen": "NEC Nijmegen", "Zwolle": "PEC Zwolle",
+    "St. Truiden": "Sint-Truiden", "Union SG": "Union Saint-Gilloise", "Standard": "Standard Liege",
+    "Hearts": "Heart of Midlothian", "St Mirren": "St. Mirren", "St Johnstone": "St. Johnstone",
+    "Partick": "Partick Thistle", "Raith Rvs": "Raith Rovers", "Ayr": "Ayr United",
+    "Morton": "Greenock Morton", "Airdrie Utd": "Airdrieonians",
+    "Olympiakos": "Olympiacos", "PAOK": "PAOK", "AEK": "AEK Athens",
+}
+
 LIGAS_PITCHAPI_CONFIG = [
     ("Eerste Divisie (Holanda 2)",     "Eerste Divisie",       ["ned", "nld", "nether"], "l_49KZaB"),
     ("Liga de Primera (Chile)",        "Liga de Primera",      ["chi", "chl", "chile"],  "l_3qNjzC"),
@@ -55,12 +111,21 @@ LIGAS_PITCHAPI_CONFIG = [
 ]
 
 
-def hoy_chile_str():
+def tz_chile():
     try:
-        tz = ZoneInfo("America/Santiago")
+        return ZoneInfo("America/Santiago")
     except Exception:
-        tz = timezone(timedelta(hours=-3))
-    return datetime.now(tz).date().strftime("%Y-%m-%d")
+        return timezone(timedelta(hours=-3))
+
+
+def hoy_chile_str():
+    return datetime.now(tz_chile()).date().strftime("%Y-%m-%d")
+
+
+def normalizar_txt(texto):
+    s = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode("ascii")
+    s = s.lower().replace("&", "and").replace("-", " ").replace(".", " ").replace("'", "")
+    return re.sub(r"\s+", " ", s).strip()
 
 
 # ==========================================
@@ -107,6 +172,84 @@ def cargar_fixtures_football_data():
     except Exception as e:
         print(f"  Aviso: no se pudo cargar fixtures.csv ({e})")
     return pd.DataFrame()
+
+
+def mapear_equipo_espn_a_modelo(display_name, short_name, equipos_modelo):
+    mapa_norm = {normalizar_txt(eq): eq for eq in equipos_modelo}
+    inverso_alias = {normalizar_txt(v): k for k, v in ALIAS_FD_A_ESPN.items() if k in equipos_modelo}
+
+    for candidato in [display_name, short_name]:
+        nc = normalizar_txt(candidato)
+        if nc in mapa_norm:
+            return mapa_norm[nc]
+        if nc in inverso_alias:
+            return inverso_alias[nc]
+        # Quitar prefijos/sufijos genéricos como FC, AFC, CF, SC
+        sin_pref = re.sub(r"\b(fc|cf|afc|sc|cd|rc|ud|sd|club)\b", "", nc).strip()
+        sin_pref = re.sub(r"\s+", " ", sin_pref)
+        if sin_pref in mapa_norm:
+            return mapa_norm[sin_pref]
+        if sin_pref in inverso_alias:
+            return inverso_alias[sin_pref]
+
+    claves = list(mapa_norm.keys())
+    for candidato in [short_name, display_name]:
+        nc = normalizar_txt(candidato)
+        sim = difflib.get_close_matches(nc, claves, n=1, cutoff=0.75)
+        if sim:
+            return mapa_norm[sim[0]]
+    return None
+
+
+def cargar_fixtures_espn(modelos):
+    tz_cl = tz_chile()
+    hoy_d = datetime.now(tz_cl).date()
+    rango = f"{hoy_d.strftime('%Y%m%d')}-{(hoy_d + timedelta(days=6)).strftime('%Y%m%d')}"
+    proximos_espn = []
+
+    for liga, espn_code in ESPN_CODES_FD.items():
+        m = modelos.get(liga)
+        if not m:
+            continue
+        equipos_modelo = set(m["alpha"].keys())
+        try:
+            r = requests.get(
+                f"https://site.api.espn.com/apis/site/v2/sports/soccer/{espn_code}/scoreboard",
+                params={"dates": rango}, timeout=7
+            )
+            if r.status_code != 200:
+                continue
+            for ev in r.json().get("events") or []:
+                estado = ev.get("status", {}).get("type", {}).get("state", "")
+                if estado != "pre":
+                    continue
+                fecha_iso = ev.get("date", "")
+                if not fecha_iso:
+                    continue
+                dt_cl = datetime.fromisoformat(fecha_iso.replace("Z", "+00:00")).astimezone(tz_cl)
+                fecha_str = dt_cl.strftime("%Y-%m-%d")
+                hora_str = dt_cl.strftime("%H:%M")
+
+                comps = (ev.get("competitions") or [{}])[0].get("competitors") or []
+                home_c = next((c for c in comps if c.get("homeAway") == "home"), None)
+                away_c = next((c for c in comps if c.get("homeAway") == "away"), None)
+                if not home_c or not away_c:
+                    continue
+
+                ht = home_c.get("team", {})
+                at = away_c.get("team", {})
+                loc = mapear_equipo_espn_a_modelo(ht.get("displayName", ""), ht.get("shortDisplayName", ""), equipos_modelo)
+                vis = mapear_equipo_espn_a_modelo(at.get("displayName", ""), at.get("shortDisplayName", ""), equipos_modelo)
+
+                if loc and vis:
+                    proximos_espn.append({
+                        "liga": liga, "fecha": fecha_str, "hora": hora_str,
+                        "loc": loc, "vis": vis, "b1": None, "bx": None, "b2": None
+                    })
+        except Exception as e:
+            print(f"  Aviso ESPN scoreboard ({liga}): {e}")
+
+    return proximos_espn
 
 
 def buscar_liga_pitchapi(todas, nombre_obj, pais_claves, fallback_id=None):
@@ -216,9 +359,7 @@ def entrenar_dixon_coles(df, xi=XI_DECAIMIENTO):
     alpha, beta = res.x[3 : 3 + n_eq], res.x[3 + n_eq : 3 + 2 * n_eq]
 
     ma, mb = np.mean(alpha), np.mean(beta)
-    alpha -= ma
-    beta -= mb
-    base += ma - mb
+    alpha -= ma; beta -= mb; base += ma - mb
 
     return {
         "equipos": equipos, "alpha": dict(zip(equipos, alpha)), "beta": dict(zip(equipos, beta)),
@@ -261,9 +402,7 @@ def entrenar_poisson_estadistica(df, col_h, col_a, xi=XI_DECAIMIENTO):
     alpha, beta = res.x[2 : 2 + n_eq], res.x[2 + n_eq : 2 + 2 * n_eq]
 
     ma, mb = np.mean(alpha), np.mean(beta)
-    alpha -= ma
-    beta -= mb
-    base += ma - mb
+    alpha -= ma; beta -= mb; base += ma - mb
 
     return {
         "alpha": dict(zip(equipos, alpha)), "beta": dict(zip(equipos, beta)),
@@ -321,9 +460,9 @@ def autoajustar_columnas(ws, min_width=10, max_width=28):
         ws.column_dimensions[col_letter].width = max(min_width, min(max_len + 4, max_width))
 
 
-def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fixtures_pitchapi):
+def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fixtures_espn, fixtures_pitchapi):
     wb = openpyxl.Workbook()
-    ahora = datetime.now().strftime("%Y-%m-%d %H:%M")
+    ahora = datetime.now(tz_chile()).strftime("%Y-%m-%d %H:%M")
 
     ws_dash = wb.active
     ws_dash.title = "Dashboard"
@@ -403,7 +542,7 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
     autoajustar_columnas(ws_hist)
     ws_hist.sheet_state = "hidden"
 
-    # HOJA OCULTA 3: Proxima_Fecha (solo desde hoy hora Chile)
+    # HOJA OCULTA 3: Proxima_Fecha (Football-Data + respaldo ESPN + PitchAPI)
     ws_prox["A1"] = f"PREDICCIONES PRÓXIMA FECHA - {len(orden_ligas)} LIGAS (Actualizado: {ahora})"
     headers_prox = [
         "Liga", "Fecha", "Hora", "Local", "Visita", "xG Local", "xG Visita",
@@ -415,7 +554,10 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
     ws_prox.append(headers_prox)
     estilizar_header(ws_prox, 3, len(headers_prox))
 
+    hoy_cl = hoy_chile_str()
     lista_proximos = []
+    claves_fd = set()
+
     if not fixtures_fd.empty:
         for _, row in fixtures_fd.iterrows():
             liga = CODIGOS_A_LIGA.get(row["Div"])
@@ -423,6 +565,8 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
             fecha_dt = pd.to_datetime(row.get("Date", ""), dayfirst=True, errors="coerce")
             fecha_str = fecha_dt.strftime("%Y-%m-%d") if pd.notna(fecha_dt) else str(row.get("Date", ""))
             hora = "" if pd.isna(row.get("Time")) else str(row.get("Time"))
+            if fecha_str < hoy_cl:
+                continue
             def odd(col):
                 v = row.get(col)
                 return float(v) if pd.notna(v) and float(v) > 1.0 else None
@@ -430,16 +574,28 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
                 "liga": liga, "fecha": fecha_str, "hora": hora, "loc": loc, "vis": vis,
                 "b1": odd("B365H"), "bx": odd("B365D"), "b2": odd("B365A")
             })
+            claves_fd.add((liga, loc, vis))
+
+    # Respaldo automático ESPN para partidos aún no cargados en fixtures.csv
+    agregados_espn = 0
+    for item_e in fixtures_espn:
+        if item_e["fecha"] < hoy_cl:
+            continue
+        if (item_e["liga"], item_e["loc"], item_e["vis"]) not in claves_fd:
+            lista_proximos.append(item_e)
+            claves_fd.add((item_e["liga"], item_e["loc"], item_e["vis"]))
+            agregados_espn += 1
+    print(f"Fixtures: {len(lista_proximos)} europeos ({agregados_espn} desde respaldo ESPN)")
+
     for liga, partidos_pa in fixtures_pitchapi.items():
         for p in partidos_pa:
-            lista_proximos.append({
-                "liga": liga, "fecha": p["Fecha"], "hora": p["Hora"],
-                "loc": p["HomeTeam"], "vis": p["AwayTeam"], "b1": None, "bx": None, "b2": None
-            })
+            if p["Fecha"] >= hoy_cl:
+                lista_proximos.append({
+                    "liga": liga, "fecha": p["Fecha"], "hora": p["Hora"],
+                    "loc": p["HomeTeam"], "vis": p["AwayTeam"], "b1": None, "bx": None, "b2": None
+                })
 
     lista_proximos.sort(key=lambda x: (x["fecha"], x["liga"]))
-    hoy_cl = hoy_chile_str()
-    lista_proximos = [x for x in lista_proximos if x["fecha"] >= hoy_cl]
 
     fila_prox = 4
     for item in lista_proximos:
@@ -523,8 +679,7 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
     for nombre_logo in ["logo_tiocletus.png", "logo_tiocletus.jpg", "logo_tiocletus.jpeg"]:
         if os.path.exists(nombre_logo):
             img_logo = XLImage(nombre_logo)
-            img_logo.width = 68
-            img_logo.height = 68
+            img_logo.width = 68; img_logo.height = 68
             ws_dash.add_image(img_logo, "O1")
             break
 
@@ -533,40 +688,25 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
     pintar_card_cuerpo(2, 5, 6, 11)
 
     for r_lbl, r_val, txt_lbl, val_def in [(5, 6, "LIGA", "La Liga"), (7, 8, "EQUIPO LOCAL", "Real Madrid"), (9, 10, "EQUIPO VISITA", "Barcelona")]:
-        cl = ws_dash.cell(r_lbl, 2, txt_lbl)
-        cl.font = F_MUTED
-        cl.alignment = Alignment(horizontal="left", vertical="bottom", indent=1)
+        cl = ws_dash.cell(r_lbl, 2, txt_lbl); cl.font = F_MUTED; cl.alignment = Alignment(horizontal="left", vertical="bottom", indent=1)
         ws_dash.row_dimensions[r_lbl].height = 17
-        cv = ws_dash.cell(r_val, 2, val_def)
-        cv.font = F_GOLD_B
-        cv.fill = BG_INPUT
-        cv.border = BORDER_SEL
-        cv.alignment = Alignment(horizontal="left", vertical="center", indent=1)
+        cv = ws_dash.cell(r_val, 2, val_def); cv.font = F_GOLD_B; cv.fill = BG_INPUT; cv.border = BORDER_SEL; cv.alignment = Alignment(horizontal="left", vertical="center", indent=1)
         ws_dash.row_dimensions[r_val].height = 23
 
     dv_liga = DataValidation(type="list", formula1=f"Parametros_Equipos!$L$2:$L${1 + len(orden_ligas)}", allow_blank=False)
-    ws_dash.add_data_validation(dv_liga)
-    dv_liga.add("B6")
+    ws_dash.add_data_validation(dv_liga); dv_liga.add("B6")
     dv_eq = DataValidation(type="list", formula1="Parametros_Equipos!$K$2:$K$33", allow_blank=False)
-    ws_dash.add_data_validation(dv_eq)
-    dv_eq.add("B8")
-    dv_eq.add("B10")
+    ws_dash.add_data_validation(dv_eq); dv_eq.add("B8"); dv_eq.add("B10")
 
     ws_dash.merge_cells("C5:D5"); ws_dash["C5"] = "=$B$8"
     ws_dash.merge_cells("E5:F5"); ws_dash["E5"] = "=$B$10"
     for cc in range(3, 7):
-        c = ws_dash.cell(5, cc)
-        c.font = Font(color="38BDF8" if cc < 5 else "A78BFA", bold=True, size=10)
-        c.fill = BG_SUBHDR
-        c.alignment = Alignment(horizontal="center", vertical="center")
+        c = ws_dash.cell(5, cc); c.font = Font(color="38BDF8" if cc < 5 else "A78BFA", bold=True, size=10); c.fill = BG_SUBHDR; c.alignment = Alignment(horizontal="center", vertical="center")
 
     ws_dash.merge_cells("C6:D6"); ws_dash["C6"] = "=EXP(D10+D7-F8+C11)"
     ws_dash.merge_cells("E6:F6"); ws_dash["E6"] = "=EXP(D10+F7-D8)"
     for c_ref, col_hex in [("C6", "38BDF8"), ("E6", "A78BFA")]:
-        c = ws_dash[c_ref]
-        c.number_format = "0.00"
-        c.font = Font(color=col_hex, bold=True, size=16)
-        c.alignment = Alignment(horizontal="center", vertical="center")
+        c = ws_dash[c_ref]; c.number_format = "0.00"; c.font = Font(color=col_hex, bold=True, size=16); c.alignment = Alignment(horizontal="center", vertical="center")
 
     rango_a = f"Parametros_Equipos!$A$2:$A${max_fila_param}"
     stats_pairs = [
@@ -589,8 +729,7 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
     cg.font = F_WHITE; cg.number_format = "0.000"; cg.alignment = Alignment(horizontal="center", vertical="center")
     ws_dash.merge_cells("D11:F11")
     cp_g = ws_dash.cell(11, 4, '="+" & TEXT(EXP(C11)-1,"0.0%") & " goles en casa"'); cp_g.font = F_CYAN_B; cp_g.alignment = Alignment(horizontal="center", vertical="center")
-    ws_dash.row_dimensions[11].height = 21
-    ws_dash.row_dimensions[12].height = 10
+    ws_dash.row_dimensions[11].height = 21; ws_dash.row_dimensions[12].height = 10
 
     titulo_card("B13:F13", "2. MERCADOS Y CALCULADORA DE VALOR")
     ws_dash.row_dimensions[13].height = 22
@@ -638,20 +777,12 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
         cr = ws_dash.cell(r, 8, i); cr.font = F_CYAN_B; cr.fill = BG_SUBHDR; cr.alignment = Alignment(horizontal="center", vertical="center")
         for j in range(8):
             col_let = get_column_letter(9 + j)
-            if i == 0 and j == 0:
-                f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1-$C$6*$E$6*$F$10)"
-            elif i == 0 and j == 1:
-                f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1+$C$6*$F$10)"
-            elif i == 1 and j == 0:
-                f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1+$E$6*$F$10)"
-            elif i == 1 and j == 1:
-                f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1-$F$10)"
-            else:
-                f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)"
-            c = ws_dash.cell(r, 9 + j, f_c)
-            c.number_format = "0.0%"
-            c.font = Font(color="F8FAFC", size=9)
-            c.alignment = Alignment(horizontal="center", vertical="center")
+            if i == 0 and j == 0: f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1-$C$6*$E$6*$F$10)"
+            elif i == 0 and j == 1: f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1+$C$6*$F$10)"
+            elif i == 1 and j == 0: f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1+$E$6*$F$10)"
+            elif i == 1 and j == 1: f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)*(1-$F$10)"
+            else: f_c = f"=POISSON($H{r},$C$6,FALSE)*POISSON({col_let}$5,$E$6,FALSE)"
+            c = ws_dash.cell(r, 9 + j, f_c); c.number_format = "0.0%"; c.font = Font(color="F8FAFC", size=9); c.alignment = Alignment(horizontal="center", vertical="center")
     ws_dash.conditional_formatting.add("I6:P13", ColorScaleRule(start_type="min", start_color="1E293B", end_type="max", end_color="059669"))
 
     for k in range(64):
@@ -764,8 +895,11 @@ if __name__ == "__main__":
             modelos_c[nombre] = entrenar_poisson_estadistica(df_l, "HC", "AC")
             modelos_y[nombre] = entrenar_poisson_estadistica(df_l, "HY", "AY")
 
-    print("Descargando fixtures europeos...")
+    print("Descargando fixtures europeos (Football-Data)...")
     fixtures_fd = cargar_fixtures_football_data()
+
+    print("Completando fixtures en tiempo real desde ESPN...")
+    fixtures_espn = cargar_fixtures_espn(modelos)
 
     fixtures_pitchapi = {}
     if PITCHAPI_KEY:
@@ -791,4 +925,4 @@ if __name__ == "__main__":
         except Exception as e:
             print(f"Error conectando con PitchAPI: {e}")
 
-    construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fixtures_pitchapi)
+    construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fixtures_espn, fixtures_pitchapi)
