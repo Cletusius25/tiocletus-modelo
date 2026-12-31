@@ -1,4 +1,5 @@
 import os
+import csv
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import requests
@@ -7,6 +8,7 @@ import openpyxl
 from scipy.stats import poisson
 
 ARCHIVO_MODELO = "Modelo_Dixon_Coles_12_Ligas.xlsx"
+ARCHIVO_HISTORIAL = "historial_picks.csv"
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 LINK_WEB = "https://tiocletus-modelo-chrqtka9darqnobcf2tswz.streamlit.app/"
@@ -70,8 +72,10 @@ def evaluar_partido(params_liga, local, visita, max_goles=8):
     mu = np.exp(pl["base"] + pv["alpha"] - pl["beta"])
     rho = pl["rho"]
 
-    m = np.outer([poisson.pmf(i, lam) for i in range(max_goles + 1)],
-                 [poisson.pmf(j, mu) for j in range(max_goles + 1)])
+    m = np.outer(
+        [poisson.pmf(i, lam) for i in range(max_goles + 1)],
+        [poisson.pmf(j, mu) for j in range(max_goles + 1)],
+    )
     m[0, 0] *= max(0.0, 1.0 - lam * mu * rho)
     m[0, 1] *= max(0.0, 1.0 + lam * rho)
     m[1, 0] *= max(0.0, 1.0 + mu * rho)
@@ -89,20 +93,58 @@ def evaluar_partido(params_liga, local, visita, max_goles=8):
         (f"Gana {visita} (2)", p2),
         (f"{local} o Empate (1X)", p1 + px),
         (f"Empate o {visita} (X2)", px + p2),
-        ("Más de 1,5 goles", o15),
-        ("Más de 2,5 goles", o25),
-        ("Menos de 2,5 goles", 1.0 - o25),
+        ("Más de 1.5 goles", o15),
+        ("Más de 2.5 goles", o25),
+        ("Menos de 2.5 goles", 1.0 - o25),
         ("Ambos Marcan (BTTS)", btts),
     ]
     en_rango = sorted([(n, pr) for n, pr in mercados if 0.62 <= pr <= 0.86], key=lambda x: x[1], reverse=True)
     pick_nom, pick_prob = en_rango[0] if en_rango else sorted(mercados, key=lambda x: x[1], reverse=True)[0]
 
     return {
-        "lam": float(lam), "mu": float(mu),
-        "pick": pick_nom, "prob": pick_prob,
+        "lam": float(lam),
+        "mu": float(mu),
+        "pick": pick_nom,
+        "prob": pick_prob,
         "cuota_justa": 1.0 / pick_prob,
         "marcador": f"{idx_max[0]}-{idx_max[1]} ({m[idx_max]*100:.1f}%)",
     }
+
+
+def registrar_picks_pendientes(top3, fecha_iso):
+    encabezados = ["Fecha", "Liga", "Partido", "Pick", "Prob_Modelo", "Cuota", "Stake", "Resultado"]
+    existentes = set()
+    archivo_existe = os.path.exists(ARCHIVO_HISTORIAL)
+
+    if archivo_existe:
+        with open(ARCHIVO_HISTORIAL, "r", encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                existentes.add((row.get("Fecha", "").strip(), row.get("Partido", "").strip()))
+
+    agregados = 0
+    with open(ARCHIVO_HISTORIAL, "a", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        if not archivo_existe:
+            writer.writerow(encabezados)
+        for it in top3:
+            partido = f"{it['local']} vs {it['visita']}"
+            if (fecha_iso, partido) in existentes:
+                continue
+            pick_limpio = it["pick"].replace(",", ".")
+            writer.writerow([
+                fecha_iso,
+                it["liga"],
+                partido,
+                pick_limpio,
+                round(it["prob"] * 100, 1),
+                round(it["cuota_justa"], 2),
+                1.0,
+                "PEND",
+            ])
+            existentes.add((fecha_iso, partido))
+            agregados += 1
+    print(f"Historial ROI actualizado: {agregados} pick(s) nuevos anotados como PEND.")
 
 
 def enviar_telegram(texto):
@@ -136,6 +178,9 @@ if __name__ == "__main__":
     evaluados.sort(key=lambda x: (x["muestra_ok"], x["prob"]), reverse=True)
     top3 = evaluados[:3]
 
+    # Registrar automáticamente en historial_picks.csv como PEND
+    registrar_picks_pendientes(top3, manana_iso)
+
     lineas = [
         f"🐶🌙 *ADELANTO DEL TÍO CLETUS: TOP 3 PARA MAÑANA ({manana_txt})*",
         "Filtrados con el modelo Dixon-Coles tras el cierre de hoy:\n",
@@ -148,7 +193,7 @@ if __name__ == "__main__":
             f"   📊 xG: {it['lam']:.2f}-{it['mu']:.2f} | Marcador Top: {it['marcador']}\n"
         )
 
-    lineas.append(f"💻 Simula más partidos en la web:\n{LINK_WEB}")
+    lineas.append(f"💻 Simulador + Track Record ROI en la web:\n{LINK_WEB}")
     mensaje = "\n".join(lineas)
     print(mensaje.replace("*", ""))
 
