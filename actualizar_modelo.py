@@ -62,7 +62,6 @@ ESPN_CODES_FD = {
     "Super League (Grecia)": "gre.1",
 }
 
-# Mapeo nombre Football-Data -> nombre ESPN para empatar equipos
 ALIAS_FD_A_ESPN = {
     "Man City": "Manchester City", "Man United": "Manchester United",
     "Nott'm Forest": "Nottingham Forest", "Wolves": "Wolverhampton Wanderers",
@@ -184,7 +183,6 @@ def mapear_equipo_espn_a_modelo(display_name, short_name, equipos_modelo):
             return mapa_norm[nc]
         if nc in inverso_alias:
             return inverso_alias[nc]
-        # Quitar prefijos/sufijos genéricos como FC, AFC, CF, SC
         sin_pref = re.sub(r"\b(fc|cf|afc|sc|cd|rc|ud|sd|club)\b", "", nc).strip()
         sin_pref = re.sub(r"\s+", " ", sin_pref)
         if sin_pref in mapa_norm:
@@ -204,50 +202,59 @@ def mapear_equipo_espn_a_modelo(display_name, short_name, equipos_modelo):
 def cargar_fixtures_espn(modelos):
     tz_cl = tz_chile()
     hoy_d = datetime.now(tz_cl).date()
-    rango = f"{hoy_d.strftime('%Y%m%d')}-{(hoy_d + timedelta(days=6)).strftime('%Y%m%d')}"
+    fechas_buscar = [(hoy_d + timedelta(days=i)).strftime("%Y%m%d") for i in range(5)]
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
     proximos_espn = []
+    vistos = set()
 
     for liga, espn_code in ESPN_CODES_FD.items():
         m = modelos.get(liga)
         if not m:
             continue
         equipos_modelo = set(m["alpha"].keys())
-        try:
-            r = requests.get(
-                f"https://site.api.espn.com/apis/site/v2/sports/soccer/{espn_code}/scoreboard",
-                params={"dates": rango}, timeout=7
-            )
-            if r.status_code != 200:
-                continue
-            for ev in r.json().get("events") or []:
-                estado = ev.get("status", {}).get("type", {}).get("state", "")
-                if estado != "pre":
-                    continue
-                fecha_iso = ev.get("date", "")
-                if not fecha_iso:
-                    continue
-                dt_cl = datetime.fromisoformat(fecha_iso.replace("Z", "+00:00")).astimezone(tz_cl)
-                fecha_str = dt_cl.strftime("%Y-%m-%d")
-                hora_str = dt_cl.strftime("%H:%M")
+        cnt_liga = 0
 
-                comps = (ev.get("competitions") or [{}])[0].get("competitors") or []
-                home_c = next((c for c in comps if c.get("homeAway") == "home"), None)
-                away_c = next((c for c in comps if c.get("homeAway") == "away"), None)
-                if not home_c or not away_c:
+        for f_ymd in fechas_buscar:
+            try:
+                r = requests.get(
+                    f"https://site.api.espn.com/apis/site/v2/sports/soccer/{espn_code}/scoreboard",
+                    params={"dates": f_ymd}, headers=headers, timeout=7
+                )
+                if r.status_code != 200:
                     continue
+                for ev in r.json().get("events") or []:
+                    estado = ev.get("status", {}).get("type", {}).get("state", "")
+                    if estado != "pre":
+                        continue
+                    fecha_iso = ev.get("date", "")
+                    if not fecha_iso:
+                        continue
+                    dt_cl = datetime.fromisoformat(fecha_iso.replace("Z", "+00:00")).astimezone(tz_cl)
+                    fecha_str = dt_cl.strftime("%Y-%m-%d")
+                    hora_str = dt_cl.strftime("%H:%M")
 
-                ht = home_c.get("team", {})
-                at = away_c.get("team", {})
-                loc = mapear_equipo_espn_a_modelo(ht.get("displayName", ""), ht.get("shortDisplayName", ""), equipos_modelo)
-                vis = mapear_equipo_espn_a_modelo(at.get("displayName", ""), at.get("shortDisplayName", ""), equipos_modelo)
+                    comps = (ev.get("competitions") or [{}])[0].get("competitors") or []
+                    home_c = next((c for c in comps if c.get("homeAway") == "home"), None)
+                    away_c = next((c for c in comps if c.get("homeAway") == "away"), None)
+                    if not home_c or not away_c:
+                        continue
 
-                if loc and vis:
-                    proximos_espn.append({
-                        "liga": liga, "fecha": fecha_str, "hora": hora_str,
-                        "loc": loc, "vis": vis, "b1": None, "bx": None, "b2": None
-                    })
-        except Exception as e:
-            print(f"  Aviso ESPN scoreboard ({liga}): {e}")
+                    ht, at = home_c.get("team", {}), away_c.get("team", {})
+                    loc = mapear_equipo_espn_a_modelo(ht.get("displayName", ""), ht.get("shortDisplayName", ""), equipos_modelo)
+                    vis = mapear_equipo_espn_a_modelo(at.get("displayName", ""), at.get("shortDisplayName", ""), equipos_modelo)
+
+                    if loc and vis and (liga, loc, vis) not in vistos:
+                        vistos.add((liga, loc, vis))
+                        proximos_espn.append({
+                            "liga": liga, "fecha": fecha_str, "hora": hora_str,
+                            "loc": loc, "vis": vis, "b1": None, "bx": None, "b2": None
+                        })
+                        cnt_liga += 1
+            except Exception as e:
+                print(f"  Aviso ESPN ({liga}, {f_ymd}): {e}")
+
+        if cnt_liga > 0:
+            print(f"  ESPN {liga}: {cnt_liga} próximos")
 
     return proximos_espn
 
@@ -472,7 +479,6 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
     ws_hist = wb.create_sheet("Historico_Resultados")
     ws_prox = wb.create_sheet("Proxima_Fecha")
 
-    # HOJA OCULTA 1: Parametros_Equipos (A..T)
     headers_param = [
         "Clave_Equipo", "Liga", "Equipo", "Ataque", "Defensa",
         "Base_Liga", "Ventaja_Local", "Rho_DixonColes", "Rating_Neto", "Actualizado",
@@ -519,7 +525,6 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
     autoajustar_columnas(ws_param)
     ws_param.sheet_state = "hidden"
 
-    # HOJA OCULTA 2: Historico_Resultados
     ws_hist.append(["Liga", "Fecha", "Local", "Goles Local", "Goles Visita", "Visita", "Resumen",
                     "Corners L", "Corners V", "Amarillas L", "Amarillas V"])
     estilizar_header(ws_hist, 1, 11, bg="3A3838")
@@ -542,7 +547,6 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
     autoajustar_columnas(ws_hist)
     ws_hist.sheet_state = "hidden"
 
-    # HOJA OCULTA 3: Proxima_Fecha (Football-Data + respaldo ESPN + PitchAPI)
     ws_prox["A1"] = f"PREDICCIONES PRÓXIMA FECHA - {len(orden_ligas)} LIGAS (Actualizado: {ahora})"
     headers_prox = [
         "Liga", "Fecha", "Hora", "Local", "Visita", "xG Local", "xG Visita",
@@ -576,7 +580,6 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
             })
             claves_fd.add((liga, loc, vis))
 
-    # Respaldo automático ESPN para partidos aún no cargados en fixtures.csv
     agregados_espn = 0
     for item_e in fixtures_espn:
         if item_e["fecha"] < hoy_cl:
@@ -585,7 +588,7 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
             lista_proximos.append(item_e)
             claves_fd.add((item_e["liga"], item_e["loc"], item_e["vis"]))
             agregados_espn += 1
-    print(f"Fixtures: {len(lista_proximos)} europeos ({agregados_espn} desde respaldo ESPN)")
+    print(f"Fixtures totales europeos: {len(lista_proximos)} ({agregados_espn} desde respaldo ESPN)")
 
     for liga, partidos_pa in fixtures_pitchapi.items():
         for p in partidos_pa:
@@ -617,7 +620,6 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
     autoajustar_columnas(ws_prox)
     ws_prox.sheet_state = "hidden"
 
-    # DASHBOARD EXCEL (Dark Mode)
     BG_APP    = PatternFill("solid", start_color="0F172A", end_color="0F172A")
     BG_CARD   = PatternFill("solid", start_color="1E293B", end_color="1E293B")
     BG_SUB    = PatternFill("solid", start_color="172033", end_color="172033")
@@ -898,7 +900,7 @@ if __name__ == "__main__":
     print("Descargando fixtures europeos (Football-Data)...")
     fixtures_fd = cargar_fixtures_football_data()
 
-    print("Completando fixtures en tiempo real desde ESPN...")
+    print("Completando fixtures día a día desde ESPN...")
     fixtures_espn = cargar_fixtures_espn(modelos)
 
     fixtures_pitchapi = {}
