@@ -46,8 +46,8 @@ CODIGOS_A_LIGA = {v: k for k, v in LIGAS_FOOTBALL_DATA.items()}
 LIGAS_PITCHAPI_CONFIG = [
     ("Eerste Divisie (Holanda 2)",     "Eerste Divisie",       ["ned", "nld", "nether"], "l_49KZaB"),
     ("Liga de Primera (Chile)",        "Liga de Primera",      ["chi", "chl", "chile"],  "l_3qNjzC"),
-    ("Saudi Pro League (Arabia)",      "Saudi Pro League",     ["sau", "ksa", "saudi"],  None),
-    ("Saudi First Division (Arabia 2)","Saudi First Division", ["sau", "ksa", "saudi"],  None),
+    ("Arabia 1a (Saudi Pro League)",   "Saudi Pro League",     ["sau", "ksa", "saudi"],  None),
+    ("Arabia 2a (First Division)",     "Saudi First Division", ["sau", "ksa", "saudi"],  None),
     ("Qatar Stars League",             "Qatar Stars League",   ["qat", "qatar"],         None),
     ("Liga MX (Mexico)",               "Liga MX",              ["mex", "mexico"],        None),
     ("MLS (USA)",                      "MLS",                  ["usa", "united states"], None),
