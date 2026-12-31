@@ -399,7 +399,7 @@ st.markdown(
     f'<div class="topbar">'
     f'<div class="brand-box">{logo_tag}'
     f'<div><div class="brand-name">LOS PICKS DEL TIOCLETUS</div>'
-    f'<div class="brand-sub">Modelo Estadístico Dixon-Coles · 12 Ligas · Actualizado {actualizado}</div></div></div>'
+    f'<div class="brand-sub">Modelo Estadístico Dixon-Coles · {len(parametros)} Ligas · Actualizado {actualizado}</div></div></div>'
     f'<div class="topbar-right">{roi_pill_html}'
     f'<a href="{TELEGRAM_URL}" target="_blank" class="tg-btn">{SVG_TELEGRAM}<span>Únete a Telegram</span></a>'
     f'</div></div>',
