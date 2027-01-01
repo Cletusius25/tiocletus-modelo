@@ -117,8 +117,27 @@ def tz_chile():
         return timezone(timedelta(hours=-3))
 
 
-def hoy_chile_str():
-    return datetime.now(tz_chile()).date().strftime("%Y-%m-%d")
+def utc_a_chile(fecha_str, hora_str):
+    if not hora_str or ":" not in str(hora_str):
+        return fecha_str, ""
+    try:
+        dt = datetime.strptime(f"{fecha_str} {str(hora_str).strip()[:5]}", "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+        dt_cl = dt.astimezone(tz_chile())
+        return dt_cl.strftime("%Y-%m-%d"), dt_cl.strftime("%H:%M")
+    except Exception:
+        return fecha_str, str(hora_str).strip()[:5]
+
+
+def uk_a_chile(fecha_str, hora_str):
+    if not hora_str or ":" not in str(hora_str):
+        return fecha_str, ""
+    try:
+        tz_uk = ZoneInfo("Europe/London")
+        dt = datetime.strptime(f"{fecha_str} {str(hora_str).strip()[:5]}", "%Y-%m-%d %H:%M").replace(tzinfo=tz_uk)
+        dt_cl = dt.astimezone(tz_chile())
+        return dt_cl.strftime("%Y-%m-%d"), dt_cl.strftime("%H:%M")
+    except Exception:
+        return utc_a_chile(fecha_str, hora_str)
 
 
 def normalizar_txt(texto):
@@ -305,9 +324,15 @@ def cargar_datos_pitchapi(client, league_id, temporadas_lista):
                     "HC": np.nan, "AC": np.nan, "HY": np.nan, "AY": np.nan,
                     "Temporada": "ACTUAL" if temp == ultima_temp else "ANTERIOR",
                 })
-            elif temp == ultima_temp and fecha_str >= hoy_cl:
-                hora = str(getattr(m, "time_utc", "") or "")[11:16]
-                filas_proximos.append({"Fecha": fecha_str, "Hora": hora, "HomeTeam": loc, "AwayTeam": vis})
+            elif temp == ultima_temp:
+                raw_t = str(getattr(m, "time_utc", "") or "")
+                if len(raw_t) >= 16 and "T" in raw_t:
+                    dt_cl = datetime.fromisoformat(raw_t.replace("Z", "+00:00")).astimezone(tz_chile())
+                    f_cl, h_cl = dt_cl.strftime("%Y-%m-%d"), dt_cl.strftime("%H:%M")
+                else:
+                    f_cl, h_cl = fecha_str, ""
+                if f_cl >= hoy_cl:
+                    filas_proximos.append({"Fecha": f_cl, "Hora": h_cl, "HomeTeam": loc, "AwayTeam": vis})
 
     df = pd.DataFrame(filas_jugados)
     if not df.empty:
@@ -569,6 +594,7 @@ def construir_excel(modelos, modelos_c, modelos_y, datos_ligas, fixtures_fd, fix
             fecha_dt = pd.to_datetime(row.get("Date", ""), dayfirst=True, errors="coerce")
             fecha_str = fecha_dt.strftime("%Y-%m-%d") if pd.notna(fecha_dt) else str(row.get("Date", ""))
             hora = "" if pd.isna(row.get("Time")) else str(row.get("Time"))
+            fecha_str, hora = uk_a_chile(fecha_str, hora)
             if fecha_str < hoy_cl:
                 continue
             def odd(col):
