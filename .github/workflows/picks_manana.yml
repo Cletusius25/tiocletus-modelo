@@ -3,8 +3,8 @@ name: Top 3 Picks para Mañana (21:00 Chile)
 on:
   workflow_dispatch:
   schedule:
-    # 00:05 UTC = 21:05 Chile en verano (UTC-3). En invierno cambiar a "05 1 * * *"
-    - cron: "05 0 * * *"
+    # 23:37 UTC = 20:37 PM Chile (verano UTC-3)
+    - cron: "37 23 * * *"
 
 permissions:
   contents: write
