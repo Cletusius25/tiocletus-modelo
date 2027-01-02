@@ -110,11 +110,18 @@ LIGAS_PITCHAPI_CONFIG = [
 ]
 
 
+# ==========================================
+# UTILIDADES DE ZONA HORARIA (CHILE)
+# ==========================================
 def tz_chile():
     try:
         return ZoneInfo("America/Santiago")
     except Exception:
         return timezone(timedelta(hours=-3))
+
+
+def hoy_chile_str():
+    return datetime.now(tz_chile()).date().strftime("%Y-%m-%d")
 
 
 def utc_a_chile(fecha_str, hora_str):
