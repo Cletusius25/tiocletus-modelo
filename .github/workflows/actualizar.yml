@@ -3,8 +3,8 @@ name: Actualizar Modelo y Enviar Telegram
 on:
   workflow_dispatch:
   schedule:
-    # Martes, Viernes y Sábado a las 12:17 UTC (~09:17 AM Chile verano / 08:17 AM invierno)
-    - cron: "17 12 * * 2,5,6"
+    # 12:23 UTC = 09:23 AM Chile (verano UTC-3). Usa "23 12 * * 2,5,6" para solo Mar/Vie/Sáb
+    - cron: "23 12 * * *"
 
 permissions:
   contents: write
